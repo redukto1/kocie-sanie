@@ -7,9 +7,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./controller.css" />
+  <link rel="stylesheet" href="./controller.css?v=2" />
 </head>
 <body>
+  <!-- ROTATE TO LANDSCAPE OVERLAY (only during active gameplay if portrait) -->
+  <div id="rotateOverlay" class="rotate-overlay hidden">
+    <div class="rotate-phone-icon">📱</div>
+    <h2>Obróć telefon poziomo!</h2>
+    <p>Tryb poziomy daje najwygodniejsze sterowanie w lewo i prawo (dotykiem lub przechylaniem).</p>
+    <button id="dismissRotateBtn" class="c-btn ghost small-btn" type="button">Mam blokadę obrotu — graj w pionie</button>
+  </div>
+
   <!-- JOIN BY CODE -->
   <section id="joinScreen" class="c-screen active">
     <div class="join-card">
@@ -38,7 +46,7 @@
   <!-- LOBBY READY -->
   <section id="readyScreen" class="c-screen">
     <div class="ready-card">
-      <div id="readyRing" class="ready-avatar-ring">
+      <div id="readyFigure" class="ready-figure">
         <img id="readyAvatarImg" alt="" />
       </div>
       <h2 id="readyName">Gracz</h2>
@@ -54,39 +62,65 @@
         <button id="hostStartBtn" class="c-btn primary big-start">🎄 Rozpocznij grę!</button>
       </div>
 
-      <div id="waitText" class="wait-text">Patrz na ekran TV — za chwilę start!</div>
+      <div id="waitText" class="wait-text">Obróć telefon poziomo i patrz na TV!</div>
       <button id="changeAvatarBtn" class="c-btn ghost">Zmień postać</button>
     </div>
   </section>
 
-  <!-- GAMEPAD -->
+  <!-- LANDSCAPE GAMEPAD -->
   <section id="padScreen" class="c-screen">
     <div class="pad-topbar">
       <div class="pad-player">
         <img id="padAvatarImg" alt="" />
-        <div>
+        <div class="pad-meta">
           <strong id="padName">Gracz</strong>
           <span id="padScore" class="pad-score">0 pkt</span>
         </div>
       </div>
-      <div id="padCombo" class="pad-combo hidden">x3</div>
-      <div id="padTimer" class="pad-timer">01:30</div>
+
+      <div class="mode-switch" role="group" aria-label="Tryb sterowania">
+        <button id="modeTouchBtn" class="mode-btn active" type="button">👆 Dotyk</button>
+        <button id="modeTiltBtn" class="mode-btn" type="button">📱 Przechylanie</button>
+      </div>
+
+      <div class="pad-right-info">
+        <div id="padCombo" class="pad-combo hidden">x3</div>
+        <div id="padTimer" class="pad-timer">01:30</div>
+      </div>
     </div>
 
     <div id="padFeedback" class="pad-feedback"></div>
 
-    <div class="pad-controls">
-      <div id="dpad" class="dpad" role="group" aria-label="Ruch lewo i prawo">
-        <div id="btnLeft" class="dpad-half left">
-          <span class="arrow">◀</span>
-          <span class="lbl">LEWO</span>
+    <div class="pad-deck">
+      <!-- LEFT CONTROL AREA: Touch D-Pad OR Tilt Gauge -->
+      <div class="pad-left-area">
+        <div id="dpad" class="dpad" role="group" aria-label="Ruch lewo i prawo">
+          <div id="btnLeft" class="dpad-half left">
+            <span class="arrow">◀</span>
+            <span class="lbl">LEWO</span>
+          </div>
+          <div id="btnRight" class="dpad-half right">
+            <span class="arrow">▶</span>
+            <span class="lbl">PRAWO</span>
+          </div>
         </div>
-        <div id="btnRight" class="dpad-half right">
-          <span class="arrow">▶</span>
-          <span class="lbl">PRAWO</span>
+
+        <div id="tiltPanel" class="tilt-panel hidden">
+          <div class="tilt-hint">Przechylaj telefon w lewo lub w prawo!</div>
+          <div class="tilt-gauge">
+            <span class="tg-arrow">◀</span>
+            <div class="tilt-track">
+              <div class="tilt-center-mark"></div>
+              <div id="tiltThumb" class="tilt-thumb"></div>
+            </div>
+            <span class="tg-arrow">▶</span>
+          </div>
+          <button id="calibrateBtn" class="c-btn ghost calibrate-btn" type="button">🎯 Wyzeruj środek</button>
+          <div id="tiltStatus" class="tilt-status"></div>
         </div>
       </div>
 
+      <!-- RIGHT ACTION AREA: Dash -->
       <button id="btnDash" class="dash-btn" type="button">
         <span class="dash-fill"></span>
         <span class="dash-content">
@@ -113,6 +147,6 @@
   </section>
 
   <script src="./vendor/peerjs.min.js"></script>
-  <script src="./controller.js"></script>
+  <script src="./controller.js?v=2"></script>
 </body>
 </html>

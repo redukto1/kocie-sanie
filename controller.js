@@ -16,6 +16,9 @@
   };
   const DASH_COOLDOWN_MS = 1800;
   const CONNECT_TIMEOUT_MS = 10_000;
+  const TILT_DEADZONE = 6;
+  const TILT_MAX = 24;
+  const TILT_SEND_INTERVAL_MS = 40;
 
   const screens = {
     join: document.getElementById('joinScreen'),
@@ -25,6 +28,9 @@
     results: document.getElementById('resultsScreen'),
   };
 
+  const rotateOverlay = document.getElementById('rotateOverlay');
+  const dismissRotateBtn = document.getElementById('dismissRotateBtn');
+
   const roomInput = document.getElementById('roomInput');
   const joinBtn = document.getElementById('joinBtn');
   const joinStatus = document.getElementById('joinStatus');
@@ -33,7 +39,7 @@
   const pickGrid = document.getElementById('pickGrid');
   const pickMsg = document.getElementById('pickMsg');
 
-  const readyRing = document.getElementById('readyRing');
+  const readyFigure = document.getElementById('readyFigure');
   const readyAvatarImg = document.getElementById('readyAvatarImg');
   const readyName = document.getElementById('readyName');
   const readyRoleBadge = document.getElementById('readyRoleBadge');
@@ -50,7 +56,13 @@
   const padCombo = document.getElementById('padCombo');
   const padTimer = document.getElementById('padTimer');
   const padFeedback = document.getElementById('padFeedback');
+  const modeTouchBtn = document.getElementById('modeTouchBtn');
+  const modeTiltBtn = document.getElementById('modeTiltBtn');
   const dpad = document.getElementById('dpad');
+  const tiltPanel = document.getElementById('tiltPanel');
+  const tiltThumb = document.getElementById('tiltThumb');
+  const calibrateBtn = document.getElementById('calibrateBtn');
+  const tiltStatus = document.getElementById('tiltStatus');
   const btnLeft = document.getElementById('btnLeft');
   const btnRight = document.getElementById('btnRight');
   const btnDash = document.getElementById('btnDash');
@@ -79,21 +91,61 @@
     sessionStorage.setItem('kocie_client_id', clientId);
   }
 
+  let activeScreen = 'join';
   let myAvatarId = null;
   let isHost = false;
   let phase = 'lobby';
   let duration = 90;
   let players = [];
   let currentDir = 0;
+  let lastSentDir = 0;
   let dashReadyAt = 0;
   let dashRaf = null;
   let flashTimer = null;
 
+  // Orientation & Tilt state
+  let rotateDismissed = false;
+  let controlMode = 'touch'; // 'touch' | 'tilt'
+  let tiltListening = false;
+  let tiltZero = null;
+  let lastRawTilt = 0;
+  let lastTiltSendTime = 0;
+
   function show(name) {
+    activeScreen = name;
     Object.entries(screens).forEach(([k, el]) => {
       el.classList.toggle('active', k === name);
     });
+    updateRotateOverlay();
+    if (name !== 'pad') {
+      sendDir(0, true);
+    } else {
+      tryLockLandscape();
+    }
   }
+
+  function tryLockLandscape() {
+    try {
+      screen.orientation?.lock?.('landscape').catch(() => {});
+    } catch {}
+  }
+
+  function updateRotateOverlay() {
+    const isPortrait = window.innerHeight > window.innerWidth;
+    const shouldShow = (activeScreen === 'pad') && isPortrait && !rotateDismissed;
+    rotateOverlay.classList.toggle('hidden', !shouldShow);
+  }
+
+  window.addEventListener('resize', updateRotateOverlay);
+  window.addEventListener('orientationchange', () => {
+    tiltZero = null; // recalibrate cleanly after rotation
+    updateRotateOverlay();
+  });
+
+  dismissRotateBtn.addEventListener('click', () => {
+    rotateDismissed = true;
+    updateRotateOverlay();
+  });
 
   function formatTime(sec) {
     const s = Math.max(0, Math.ceil(sec));
@@ -107,9 +159,9 @@
   function flash(kind, text) {
     padFeedback.textContent = text || '';
     document.body.classList.remove('flash-good', 'flash-bad', 'flash-gold');
-    if (kind === 'coal') {
+    if (kind === 'bomb' || kind === 'bad' || kind === 'coal') {
       document.body.classList.add('flash-bad');
-      vibrate([80, 40, 120]);
+      vibrate(kind === 'bomb' ? [120, 40, 160] : [70, 35, 90]);
     } else if (kind === 'golden' || kind === 'turbo') {
       document.body.classList.add('flash-gold');
       vibrate([40, 20, 40]);
@@ -128,6 +180,112 @@
       try { conn.send(payload); } catch {}
     }
   }
+
+  function sendDir(dir, force = false) {
+    const clamped = Math.max(-1, Math.min(1, Number(dir) || 0));
+    currentDir = clamped;
+    if (controlMode === 'touch') {
+      btnLeft.classList.toggle('active', clamped < -0.1);
+      btnRight.classList.toggle('active', clamped > 0.1);
+    }
+    if (force || Math.abs(clamped - lastSentDir) >= 0.05 || (clamped === 0 && lastSentDir !== 0)) {
+      lastSentDir = clamped;
+      sendMsg({ type: 'input', dir: clamped, dash: false });
+    }
+  }
+
+  // Tilt handling (landscape-aware!)
+  function onDeviceOrientation(e) {
+    if (controlMode !== 'tilt' || activeScreen !== 'pad') return;
+    if (e.beta === null && e.gamma === null) return;
+
+    const angle = (screen.orientation && typeof screen.orientation.angle === 'number')
+      ? screen.orientation.angle
+      : (typeof window.orientation === 'number' ? window.orientation : 90);
+
+    let rawTilt = 0;
+    if (angle === 90) rawTilt = Number(e.beta || 0);
+    else if (angle === 270 || angle === -90) rawTilt = -Number(e.beta || 0);
+    else rawTilt = Number(e.gamma || 0);
+
+    lastRawTilt = rawTilt;
+    if (tiltZero === null) {
+      tiltZero = rawTilt;
+    }
+
+    const delta = rawTilt - tiltZero;
+    let dir = 0;
+    if (Math.abs(delta) > TILT_DEADZONE) {
+      const sign = delta > 0 ? 1 : -1;
+      dir = sign * Math.min(1, (Math.abs(delta) - TILT_DEADZONE) / (TILT_MAX - TILT_DEADZONE));
+    }
+
+    // Update live visual gauge (10%..90%)
+    tiltThumb.style.left = `${50 + dir * 40}%`;
+
+    const now = performance.now();
+    if (dir === 0 && lastSentDir !== 0) {
+      lastTiltSendTime = now;
+      sendDir(0, true);
+    } else if (now - lastTiltSendTime >= TILT_SEND_INTERVAL_MS) {
+      lastTiltSendTime = now;
+      sendDir(Number(dir.toFixed(2)), false);
+    }
+  }
+
+  async function setControlMode(mode) {
+    if (mode === 'tilt') {
+      tiltStatus.textContent = '';
+      if (typeof DeviceOrientationEvent === 'undefined') {
+        tiltStatus.textContent = 'Twoje urządzenie nie obsługuje czujnika przechylenia.';
+        return;
+      }
+      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm !== 'granted') {
+            padFeedback.textContent = 'Brak zgody na czujnik ruchu — zostań przy dotyku.';
+            return;
+          }
+        } catch {
+          padFeedback.textContent = 'Nie udało się włączyć czujnika ruchu.';
+          return;
+        }
+      }
+      controlMode = 'tilt';
+      tiltZero = null;
+      sendDir(0, true);
+      if (!tiltListening) {
+        window.addEventListener('deviceorientation', onDeviceOrientation, true);
+        tiltListening = true;
+      }
+      dpad.classList.add('hidden');
+      tiltPanel.classList.remove('hidden');
+      modeTouchBtn.classList.remove('active');
+      modeTiltBtn.classList.add('active');
+      tiltThumb.style.left = '50%';
+      vibrate(25);
+    } else {
+      controlMode = 'touch';
+      sendDir(0, true);
+      tiltPanel.classList.add('hidden');
+      dpad.classList.remove('hidden');
+      modeTiltBtn.classList.remove('active');
+      modeTouchBtn.classList.add('active');
+      vibrate(15);
+    }
+  }
+
+  modeTouchBtn.addEventListener('click', () => setControlMode('touch'));
+  modeTiltBtn.addEventListener('click', () => setControlMode('tilt'));
+  calibrateBtn.addEventListener('click', () => {
+    tiltZero = lastRawTilt;
+    tiltThumb.style.left = '50%';
+    sendDir(0, true);
+    tiltStatus.textContent = 'Wyzerowano środek! ✓';
+    setTimeout(() => { tiltStatus.textContent = ''; }, 1200);
+    vibrate(20);
+  });
 
   function handleHostMessage(msg) {
     if (!msg || typeof msg.type !== 'string') return;
@@ -168,7 +326,9 @@
         padScore.textContent = '0 pkt';
         padCombo.classList.add('hidden');
         padFeedback.textContent = 'Przygotuj się!';
-        setDir(0);
+        tiltZero = null;
+        sendDir(0, true);
+        tryLockLandscape();
       }
       renderRoute();
     } else if (msg.type === 'hud_update') {
@@ -176,25 +336,17 @@
       const me = myAvatarId && msg.scores ? msg.scores[myAvatarId] : null;
       if (me) {
         padScore.textContent = `${me.score} pkt`;
-        if (me.combo >= 3) {
-          padCombo.textContent = `x${me.combo}`;
-          padCombo.classList.remove('hidden');
-        } else {
-          padCombo.classList.add('hidden');
-        }
+        if (me.combo >= 3) { padCombo.textContent = `x${me.combo}`; padCombo.classList.remove('hidden'); }
+        else padCombo.classList.add('hidden');
       }
     } else if (msg.type === 'player_event') {
       padScore.textContent = `${msg.score} pkt`;
-      if (msg.combo >= 3) {
-        padCombo.textContent = `x${msg.combo}`;
-        padCombo.classList.remove('hidden');
-      } else {
-        padCombo.classList.add('hidden');
-      }
+      if (msg.combo >= 3) { padCombo.textContent = `x${msg.combo}`; padCombo.classList.remove('hidden'); }
+      else padCombo.classList.add('hidden');
       flash(msg.kind, msg.label);
     } else if (msg.type === 'game_results') {
       phase = 'results';
-      setDir(0);
+      sendDir(0, true);
       renderResults(msg.results || []);
       if (myAvatarId) show('results');
     }
@@ -203,14 +355,8 @@
   function cleanupPeer() {
     clearTimeout(connectTimer);
     clearTimeout(reconnectTimer);
-    if (conn) {
-      try { conn.close(); } catch {}
-      conn = null;
-    }
-    if (peer) {
-      try { peer.destroy(); } catch {}
-      peer = null;
-    }
+    if (conn) { try { conn.close(); } catch {} conn = null; }
+    if (peer) { try { peer.destroy(); } catch {} peer = null; }
   }
 
   function connect(code) {
@@ -220,7 +366,6 @@
       joinStatus.textContent = '';
       return;
     }
-
     manualDisconnect = false;
     roomCode = clean;
     cleanupPeer();
@@ -236,35 +381,22 @@
     }, CONNECT_TIMEOUT_MS);
 
     peer = new window.Peer(PEER_OPTIONS);
-
     peer.on('open', () => {
-      conn = peer.connect(`${PEER_PREFIX}${roomCode}`, {
-        reliable: true,
-        serialization: 'json',
-      });
-
+      conn = peer.connect(`${PEER_PREFIX}${roomCode}`, { reliable: true, serialization: 'json' });
       conn.on('open', () => {
         clearTimeout(connectTimer);
         joinStatus.textContent = '';
         sendMsg({ type: 'phone_join', roomCode, clientId });
       });
-
       conn.on('data', (data) => handleHostMessage(data));
-
       conn.on('close', () => {
         if (!manualDisconnect && roomCode && phase !== 'results') {
           joinStatus.textContent = 'Utracono połączenie — ponowne łączenie…';
           reconnectTimer = setTimeout(() => connect(roomCode), 1600);
         }
       });
-
-      conn.on('error', (err) => {
-        console.warn('DataConn error:', err);
-      });
     });
-
     peer.on('error', (err) => {
-      console.error('Peer error:', err);
       clearTimeout(connectTimer);
       joinStatus.textContent = '';
       if (err && err.type === 'peer-unavailable') {
@@ -305,7 +437,7 @@
   function syncReadyUI() {
     const me = getMyPlayer();
     if (!me) return;
-    readyRing.style.setProperty('--p-color', me.color);
+    readyFigure.style.setProperty('--p-color', me.color);
     padScreen.style.setProperty('--p-color', me.color);
     readyAvatarImg.src = me.avatar;
     padAvatarImg.src = me.avatar;
@@ -338,92 +470,52 @@
   }
 
   function renderRoute(lastResults) {
-    if (!myAvatarId) {
-      renderPicker();
-      show('pick');
-      return;
-    }
+    if (!myAvatarId) { renderPicker(); show('pick'); return; }
     syncReadyUI();
-    if (phase === 'countdown' || phase === 'playing') {
-      show('pad');
-    } else if (phase === 'results') {
-      if (lastResults) renderResults(lastResults);
-      show('results');
-    } else {
-      show('ready');
-    }
+    if (phase === 'countdown' || phase === 'playing') show('pad');
+    else if (phase === 'results') { if (lastResults) renderResults(lastResults); show('results'); }
+    else show('ready');
   }
 
   joinBtn.addEventListener('click', () => connect(roomInput.value));
-  roomInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') connect(roomInput.value);
-  });
+  roomInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') connect(roomInput.value); });
+  durBtns.forEach((b) => b.addEventListener('click', () => { sendMsg({ type: 'set_duration', duration: Number(b.dataset.dur) }); vibrate(15); }));
+  hostStartBtn.addEventListener('click', () => { tryLockLandscape(); sendMsg({ type: 'host_command', command: 'start' }); vibrate(30); });
+  hostRestartBtn.addEventListener('click', () => { tryLockLandscape(); sendMsg({ type: 'host_command', command: 'restart' }); vibrate(30); });
+  hostLobbyBtn.addEventListener('click', () => { sendMsg({ type: 'host_command', command: 'lobby' }); vibrate(20); });
+  changeAvatarBtn.addEventListener('click', () => sendMsg({ type: 'release_avatar' }));
 
-  durBtns.forEach((b) => {
-    b.addEventListener('click', () => {
-      sendMsg({ type: 'set_duration', duration: Number(b.dataset.dur) });
-      vibrate(15);
-    });
-  });
-
-  hostStartBtn.addEventListener('click', () => {
-    sendMsg({ type: 'host_command', command: 'start' });
-    vibrate(30);
-  });
-  hostRestartBtn.addEventListener('click', () => {
-    sendMsg({ type: 'host_command', command: 'restart' });
-    vibrate(30);
-  });
-  hostLobbyBtn.addEventListener('click', () => {
-    sendMsg({ type: 'host_command', command: 'lobby' });
-    vibrate(20);
-  });
-  changeAvatarBtn.addEventListener('click', () => {
-    sendMsg({ type: 'release_avatar' });
-  });
-
-  function setDir(dir) {
-    if (dir === currentDir) return;
-    currentDir = dir;
-    btnLeft.classList.toggle('active', dir === -1);
-    btnRight.classList.toggle('active', dir === 1);
-    sendMsg({ type: 'input', dir, dash: false });
-  }
-
+  // D-Pad with smooth thumb sliding
   function dirFromPointerEvent(e) {
     const rect = dpad.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    return x < rect.width / 2 ? -1 : 1;
+    return (e.clientX - rect.left) < rect.width / 2 ? -1 : 1;
   }
 
   let activePointerId = null;
   dpad.addEventListener('pointerdown', (e) => {
+    if (controlMode !== 'touch') return;
     e.preventDefault();
     activePointerId = e.pointerId;
     dpad.setPointerCapture?.(e.pointerId);
-    setDir(dirFromPointerEvent(e));
+    sendDir(dirFromPointerEvent(e), true);
     vibrate(10);
   });
   dpad.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== activePointerId) return;
+    if (controlMode !== 'touch' || e.pointerId !== activePointerId) return;
     e.preventDefault();
-    setDir(dirFromPointerEvent(e));
+    sendDir(dirFromPointerEvent(e), false);
   });
   const endDpad = (e) => {
     if (e.pointerId !== activePointerId) return;
     activePointerId = null;
-    setDir(0);
+    sendDir(0, true);
   };
   dpad.addEventListener('pointerup', endDpad);
   dpad.addEventListener('pointercancel', endDpad);
 
   function animateDashCooldown() {
     const remaining = dashReadyAt - Date.now();
-    if (remaining <= 0) {
-      dashFill.style.transform = 'scaleX(0)';
-      dashRaf = null;
-      return;
-    }
+    if (remaining <= 0) { dashFill.style.transform = 'scaleX(0)'; dashRaf = null; return; }
     dashFill.style.transform = `scaleX(${(remaining / DASH_COOLDOWN_MS).toFixed(3)})`;
     dashRaf = requestAnimationFrame(animateDashCooldown);
   }
