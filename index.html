@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./tv.css?v=2" />
+  <link rel="stylesheet" href="./tv.css?v=3" />
 </head>
 <body>
   <div class="string-lights" aria-hidden="true">
@@ -101,12 +101,20 @@
 
   <!-- GAME -->
   <main id="gameScreen" class="screen">
+    <div id="tvRotateOverlay" class="tv-rotate-overlay hidden">
+      <div class="rotate-phone-icon">📱</div>
+      <h2>Obróć telefon poziomo!</h2>
+      <p>Tryb poziomy daje pełny ekran gry i wygodne sterowanie dotykiem lub przechylaniem.</p>
+      <button id="tvDismissRotateBtn" class="c-btn-lite" type="button">Graj w pionie</button>
+    </div>
+
     <div class="game-hud">
       <div id="hudScores" class="hud-scores"></div>
       <div class="hud-center">
         <div id="hudTimer" class="hud-timer">01:30</div>
       </div>
       <div class="hud-controls">
+        <button id="toggleTouchBtn" class="icon-btn small" title="Sterowanie dotykowe / przechylanie" aria-label="Przełącz sterowanie na ekranie">🎮</button>
         <button id="muteBtnGame" class="icon-btn small" title="Dźwięk" aria-label="Przełącz dźwięk">🔊</button>
         <button id="backToLobbyBtn" class="pill-btn" title="Wróć do lobby">Lobby</button>
       </div>
@@ -120,6 +128,49 @@
 
     <div class="canvas-stage">
       <canvas id="gameCanvas" width="1600" height="900"></canvas>
+    </div>
+
+    <div id="tvMobileControls" class="tv-mobile-controls hidden">
+      <div class="tv-mc-bar">
+        <div class="tv-mode-switch" role="group" aria-label="Tryb sterowania">
+          <button id="tvModeTouchBtn" class="tv-mode-btn active" type="button">👆 Dotyk</button>
+          <button id="tvModeTiltBtn" class="tv-mode-btn" type="button">📱 Przechylanie</button>
+        </div>
+        <button id="tvCalibrateBtn" class="tv-cal-btn hidden" type="button">🎯 Wyzeruj</button>
+        <span id="tvTiltStatus" class="tv-tilt-status"></span>
+      </div>
+
+      <div class="tv-mc-deck">
+        <div class="tv-mc-left">
+          <div id="tvDpad" class="tv-dpad" role="group" aria-label="Ruch lewo i prawo">
+            <div id="tvBtnLeft" class="tv-dpad-half">
+              <span class="tv-arrow">◀</span>
+              <span class="tv-lbl">LEWO</span>
+            </div>
+            <div id="tvBtnRight" class="tv-dpad-half">
+              <span class="tv-arrow">▶</span>
+              <span class="tv-lbl">PRAWO</span>
+            </div>
+          </div>
+
+          <div id="tvTiltGauge" class="tv-tilt-gauge hidden">
+            <span class="tv-tg-arrow">◀</span>
+            <div class="tv-tilt-track">
+              <div class="tv-tilt-center"></div>
+              <div id="tvTiltThumb" class="tv-tilt-thumb"></div>
+            </div>
+            <span class="tv-tg-arrow">▶</span>
+          </div>
+        </div>
+
+        <button id="tvDashBtn" class="tv-dash-btn" type="button">
+          <span class="tv-dash-fill"></span>
+          <span class="tv-dash-content">
+            <span>⚡</span>
+            <span>ZRYW</span>
+          </span>
+        </button>
+      </div>
     </div>
   </main>
 
@@ -140,6 +191,6 @@
 
   <script src="./vendor/qrcode.min.js"></script>
   <script src="./vendor/peerjs.min.js"></script>
-  <script src="./tv.js?v=2"></script>
+  <script src="./tv.js?v=3"></script>
 </body>
 </html>

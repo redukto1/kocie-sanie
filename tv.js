@@ -190,9 +190,27 @@
     document.getElementById('muteBtnGame'),
   ];
   const fullscreenBtn = document.getElementById('fullscreenBtn');
+  const toggleTouchBtn = document.getElementById('toggleTouchBtn');
   const backToLobbyBtn = document.getElementById('backToLobbyBtn');
   const playAgainBtn = document.getElementById('playAgainBtn');
   const resultsLobbyBtn = document.getElementById('resultsLobbyBtn');
+
+  const tvRotateOverlay = document.getElementById('tvRotateOverlay');
+  const tvDismissRotateBtn = document.getElementById('tvDismissRotateBtn');
+  const tvMobileControls = document.getElementById('tvMobileControls');
+  const tvModeTouchBtn = document.getElementById('tvModeTouchBtn');
+  const tvModeTiltBtn = document.getElementById('tvModeTiltBtn');
+  const tvCalibrateBtn = document.getElementById('tvCalibrateBtn');
+  const tvTiltStatus = document.getElementById('tvTiltStatus');
+  const tvDpad = document.getElementById('tvDpad');
+  const tvBtnLeft = document.getElementById('tvBtnLeft');
+  const tvBtnRight = document.getElementById('tvBtnRight');
+  const tvTiltGauge = document.getElementById('tvTiltGauge');
+  const tvTiltThumb = document.getElementById('tvTiltThumb');
+  const tvDashBtn = document.getElementById('tvDashBtn');
+  const tvDashFill = tvDashBtn ? tvDashBtn.querySelector('.tv-dash-fill') : null;
+  const gameScreenEl = document.getElementById('gameScreen');
+  const hintChipEl = document.querySelector('.hint-chip');
 
   const hudScoresEl = document.getElementById('hudScores');
   const hudTimerEl = document.getElementById('hudTimer');
@@ -243,9 +261,27 @@
   let cabins = [];
   let sleigh = { x: LOGICAL_W / 2, vx: 210, dir: 1, bobT: 0, trail: [] };
   const cats = [
-    { id: 'astrid', name: 'Astrid', imgKey: 'cat_astrid', offsetX: -94, hop: 0, bubble: '', bubbleT: 0, color: '#38bdf8', blinkTimer: 2.1, blinkDur: 0, expr: 'idle', exprTimer: 0 },
-    { id: 'misia', name: 'Misia', imgKey: 'cat_misia', offsetX: 0, hop: 0, bubble: '', bubbleT: 0, color: '#fbbf24', blinkTimer: 3.4, blinkDur: 0, expr: 'idle', exprTimer: 0 },
-    { id: 'brownie', name: 'Brownie', imgKey: 'cat_brownie', offsetX: 94, hop: 0, bubble: '', bubbleT: 0, color: '#f43f5e', blinkTimer: 2.8, blinkDur: 0, expr: 'idle', exprTimer: 0 },
+    {
+      id: 'astrid', name: 'Astrid', imgKey: 'cat_astrid', offsetX: -94,
+      hop: 0, bubble: '', bubbleT: 0, color: '#38bdf8',
+      blinkTimer: 2.1, blinkDur: 0, expr: 'idle', exprTimer: 0,
+      throwAnim: 0, throwSide: 1,
+      pawColor: '#f8fafc', pawArm: '#9c8d7b', pawStroke: '#473c32', padColor: '#fda4af',
+    },
+    {
+      id: 'misia', name: 'Misia', imgKey: 'cat_misia', offsetX: 0,
+      hop: 0, bubble: '', bubbleT: 0, color: '#fbbf24',
+      blinkTimer: 3.4, blinkDur: 0, expr: 'idle', exprTimer: 0,
+      throwAnim: 0, throwSide: -1,
+      pawColor: '#ffffff', pawArm: '#f1ede6', pawStroke: '#334155', padColor: '#fda4af',
+    },
+    {
+      id: 'brownie', name: 'Brownie', imgKey: 'cat_brownie', offsetX: 94,
+      hop: 0, bubble: '', bubbleT: 0, color: '#f43f5e',
+      blinkTimer: 2.8, blinkDur: 0, expr: 'idle', exprTimer: 0,
+      throwAnim: 0, throwSide: 1,
+      pawColor: '#1f1e22', pawArm: '#17161a', pawStroke: '#52525b', padColor: '#fb7185',
+    },
   ];
   let timeLeft = 90;
   let countdownVal = 3;
@@ -258,6 +294,26 @@
   let animTime = 0;
 
   const keys = { left: false, right: false, dash: false };
+
+  // Built-in mobile Touch / Tilt controls on the main page
+  const isTouchDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+    || ('ontouchstart' in window)
+    || (navigator.maxTouchPoints > 0);
+  if (isTouchDevice && hintChipEl) {
+    hintChipEl.textContent = 'Kliknij postać, by zagrać na tym telefonie (lub QR na innych)';
+  }
+  let touchControlsForced = false;
+  let tvRotateDismissed = false;
+  let tvControlMode = 'touch'; // 'touch' | 'tilt'
+  let tvTouchDir = 0;
+  let tvDashQueued = false;
+  let tvDashReadyAt = 0;
+  let tvDashRaf = null;
+  let tvTiltListening = false;
+  let tvTiltZero = null;
+  let tvLastRawTilt = 0;
+  const TILT_DEADZONE = 6;
+  const TILT_MAX = 24;
 
   function generateRoomCode() {
     let code = '';
@@ -557,6 +613,7 @@
       const target = (name === 'countdown' || name === 'playing') ? 'game' : name;
       el.classList.toggle('active', k === target);
     });
+    updateTvMobileUI();
   }
 
   function formatTime(sec) {
@@ -589,8 +646,18 @@
     durButtons.forEach((btn) => btn.classList.toggle('active', Number(btn.dataset.dur) === duration));
   }
 
-  startBtn.addEventListener('click', () => startGame());
-  playAgainBtn.addEventListener('click', () => startGame());
+  startBtn.addEventListener('click', () => {
+    if (isTouchDevice) {
+      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch {}
+    }
+    startGame();
+  });
+  playAgainBtn.addEventListener('click', () => {
+    if (isTouchDevice) {
+      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch {}
+    }
+    startGame();
+  });
   backToLobbyBtn.addEventListener('click', () => returnToLobby());
   resultsLobbyBtn.addEventListener('click', () => returnToLobby());
 
@@ -632,7 +699,7 @@
 
       const statusText = isPhone
         ? (p.connected ? 'Gotowy! ✓' : 'Łączenie…')
-        : isKb ? 'Klawiatura ⌨️' : 'Wolne';
+        : isKb ? (isTouchDevice ? 'Ten telefon 📱' : 'Klawiatura ⌨️') : 'Wolne';
 
       card.innerHTML = `
         <div class="player-figure-stage">
@@ -655,9 +722,15 @@
 
     const activeCount = getActiveRosterEntries().length;
     startBtn.disabled = activeCount === 0;
-    if (activeCount === 0) lobbyStatusEl.textContent = 'Zeskanuj kod QR lub kliknij postać, by zagrać z klawiatury';
-    else if (activeCount === 1) lobbyStatusEl.textContent = '1 gracz gotowy — możecie zaczynać albo poczekać na resztę!';
-    else lobbyStatusEl.textContent = `${activeCount} graczy gotowych do łapania prezentów!`;
+    if (activeCount === 0) {
+      lobbyStatusEl.textContent = isTouchDevice
+        ? 'Kliknij postać, by zagrać na tym telefonie, lub zeskanuj QR na innych'
+        : 'Zeskanuj kod QR lub kliknij postać, by zagrać z klawiatury';
+    } else if (activeCount === 1) {
+      lobbyStatusEl.textContent = '1 gracz gotowy — możecie zaczynać albo poczekać na resztę!';
+    } else {
+      lobbyStatusEl.textContent = `${activeCount} graczy gotowych do łapania prezentów!`;
+    }
   }
 
   function startGame() {
@@ -680,7 +753,11 @@
       c.hop = 0; c.bubble = ''; c.bubbleT = 0;
       c.expr = 'idle'; c.exprTimer = 0; c.blinkDur = 0;
       c.blinkTimer = 1.6 + Math.random() * 2.5;
+      c.throwAnim = 0;
     });
+    tvTouchDir = 0;
+    tvDashQueued = false;
+    tvTiltZero = null;
 
     const spacing = LOGICAL_W / (active.length + 1);
     gamePlayers = active.map((p, i) => ({
@@ -892,8 +969,11 @@
     }
 
     const cat = cats[catIdx];
-    const x = Math.max(70, Math.min(LOGICAL_W - 70, sleigh.x + cat.offsetX));
-    const y = SLEIGH_Y + 34;
+    cat.throwSide = -cat.throwSide;
+    cat.throwAnim = 1.0;
+
+    const x = Math.max(70, Math.min(LOGICAL_W - 70, sleigh.x + cat.offsetX + cat.throwSide * 26));
+    const y = SLEIGH_Y + 26;
 
     const isBad = (type === 'smoke_bomb' || type === 'ornament' || type === 'borscht_pot' || type === 'carp');
     cat.hop = 1.0;
@@ -1032,6 +1112,7 @@
     cats.forEach((c) => {
       if (c.hop > 0) c.hop = Math.max(0, c.hop - dt * 3.4);
       if (c.bubbleT > 0) c.bubbleT = Math.max(0, c.bubbleT - dt);
+      if (c.throwAnim > 0) c.throwAnim = Math.max(0, c.throwAnim - dt * 2.1);
     });
 
     dropTimer -= dt;
@@ -1045,8 +1126,13 @@
       updateFaceState(p, dt);
 
       if (p.isKeyboard) {
-        p.inputDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-        if (keys.dash) { triggerDash(p); keys.dash = false; }
+        const kbDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+        p.inputDir = Math.abs(tvTouchDir) > 0.01 ? tvTouchDir : kbDir;
+        if (keys.dash || tvDashQueued) {
+          triggerDash(p);
+          keys.dash = false;
+          tvDashQueued = false;
+        }
       }
 
       if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
@@ -1569,16 +1655,117 @@
     c.lineWidth = 4.5;
     c.beginPath(); c.roundRect(-152, 2, 304, 34, 16); c.fill(); c.stroke();
 
-    // Cat name pills on front of sleigh
+    // Festive golden decorative trim along sleigh (no cat name labels!)
+    c.fillStyle = '#fde68a';
+    c.beginPath(); c.roundRect(-132, 16, 264, 5, 3); c.fill();
+    c.fillStyle = '#fbbf24';
+    for (const gx of [-118, -47, 47, 118]) {
+      c.beginPath(); c.arc(gx, 18.5, 4.5, 0, Math.PI * 2); c.fill();
+    }
+
+    // Animated cat paws resting on the sleigh rim & swatting/throwing items!
     for (const cat of cats) {
-      c.fillStyle = 'rgba(11, 19, 43, 0.88)';
-      c.strokeStyle = cat.color;
-      c.lineWidth = 2;
-      c.beginPath(); c.roundRect(cat.offsetX - 38, 9, 76, 20, 10); c.fill(); c.stroke();
-      c.fillStyle = '#fff';
-      c.font = '800 12px Nunito, sans-serif';
-      c.textAlign = 'center';
-      c.fillText(cat.name, cat.offsetX, 23);
+      for (const side of [-1, 1]) {
+        const isThrowing = cat.throwAnim > 0 && cat.throwSide === side;
+        let armLen = 0;
+        let pawAngle = side * 0.12;
+        let pawOffsetX = 0;
+        let pawOffsetY = 0;
+        let showPads = false;
+        let showSwoosh = false;
+
+        if (isThrowing) {
+          const t = 1 - cat.throwAnim; // 0 -> 1 over ~0.48s
+          if (t < 0.30) {
+            // Wind-up: paw lifts up & leans slightly outward
+            const k = t / 0.30;
+            pawOffsetY = -20 * Math.sin(k * Math.PI * 0.5);
+            pawOffsetX = side * 6 * k;
+            pawAngle = -side * 0.55 * k;
+            showPads = k > 0.35;
+          } else if (t < 0.72) {
+            // Swat/toss sharply downward & outward over sleigh edge
+            const k = (t - 0.30) / 0.42;
+            const arc = Math.sin(k * Math.PI);
+            pawOffsetY = -20 * (1 - k) + 28 * k;
+            pawOffsetX = side * (6 + 14 * arc);
+            pawAngle = side * (-0.55 + 1.3 * k);
+            armLen = 22 * Math.sin(k * Math.PI * 0.85);
+            showPads = true;
+            showSwoosh = k > 0.12 && k < 0.88;
+          } else {
+            // Smooth return to resting position on sleigh rim
+            const k = (t - 0.72) / 0.28;
+            pawOffsetY = 28 * (1 - k);
+            pawOffsetX = side * 6 * (1 - k);
+            pawAngle = side * 0.75 * (1 - k);
+          }
+        }
+
+        const baseX = cat.offsetX + side * 22;
+        const baseY = 4;
+
+        c.save();
+        c.translate(baseX + pawOffsetX, baseY + pawOffsetY);
+        c.rotate(pawAngle);
+
+        // Little furry arm connecting paw back into sleigh rim
+        if (armLen > 1) {
+          c.fillStyle = cat.pawArm;
+          c.strokeStyle = cat.pawStroke;
+          c.lineWidth = 2;
+          c.beginPath();
+          c.roundRect(-8, -armLen - 4, 16, armLen + 10, 8);
+          c.fill();
+          c.stroke();
+        }
+
+        // Motion swoosh lines during throw swat
+        if (showSwoosh) {
+          c.save();
+          c.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+          c.lineWidth = 3;
+          c.lineCap = 'round';
+          for (let s = 0; s < 3; s++) {
+            const syLine = -26 + s * 9;
+            c.beginPath();
+            c.moveTo(side * -14, syLine);
+            c.quadraticCurveTo(side * -2, syLine - 5, side * 12, syLine + 1);
+            c.stroke();
+          }
+          c.restore();
+        }
+
+        // Cute rounded cat paw
+        c.fillStyle = cat.pawColor;
+        c.strokeStyle = cat.pawStroke;
+        c.lineWidth = 2.2;
+        c.beginPath();
+        c.ellipse(0, 0, 11.5, 9.5, 0, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+
+        if (showPads) {
+          // Pink toe beans when tossing!
+          c.fillStyle = cat.padColor;
+          c.beginPath();
+          c.ellipse(0, 2.2, 4.2, 3.2, 0, 0, Math.PI * 2);
+          c.arc(-5, -2.5, 2, 0, Math.PI * 2);
+          c.arc(0, -4, 2.1, 0, Math.PI * 2);
+          c.arc(5, -2.5, 2, 0, Math.PI * 2);
+          c.fill();
+        } else {
+          // Subtle resting claw/toe lines
+          c.strokeStyle = cat.pawStroke;
+          c.lineWidth = 1.6;
+          c.beginPath();
+          c.moveTo(-4, 2); c.lineTo(-4, 7.5);
+          c.moveTo(4, 2); c.lineTo(4, 7.5);
+          c.stroke();
+        }
+
+        c.restore();
+      }
     }
 
     c.restore();
@@ -1912,6 +2099,194 @@
     else { updateGame(dt); renderGame(); }
     requestAnimationFrame(loop);
   }
+
+  // Built-in mobile Touch / Tilt / Rotate controls on the main page
+  function shouldShowTvMobileControls() {
+    const inGame = phase === 'countdown' || phase === 'playing';
+    if (!inGame) return false;
+    const hasLocal = gamePlayers.some((p) => p.isKeyboard);
+    return touchControlsForced || (isTouchDevice && hasLocal);
+  }
+
+  function updateTvMobileUI() {
+    const showCtrl = shouldShowTvMobileControls();
+    if (tvMobileControls) tvMobileControls.classList.toggle('hidden', !showCtrl);
+    if (toggleTouchBtn) {
+      toggleTouchBtn.style.opacity = showCtrl ? '1' : '0.72';
+    }
+    const isPortrait = window.innerHeight > window.innerWidth;
+    const showRotate = showCtrl && isPortrait && !tvRotateDismissed;
+    if (tvRotateOverlay) tvRotateOverlay.classList.toggle('hidden', !showRotate);
+    if (gameScreenEl) {
+      gameScreenEl.classList.toggle('portrait-dock', showCtrl && isPortrait && tvRotateDismissed);
+    }
+    if (!showCtrl) {
+      tvTouchDir = 0;
+      if (tvBtnLeft) tvBtnLeft.classList.remove('active');
+      if (tvBtnRight) tvBtnRight.classList.remove('active');
+    }
+  }
+
+  function onTvDeviceOrientation(e) {
+    if (tvControlMode !== 'tilt' || !shouldShowTvMobileControls()) return;
+    if (e.beta === null && e.gamma === null) return;
+
+    const angle = (screen.orientation && typeof screen.orientation.angle === 'number')
+      ? screen.orientation.angle
+      : (typeof window.orientation === 'number' ? window.orientation : 0);
+
+    let rawTilt = 0;
+    if (angle === 90) rawTilt = Number(e.beta || 0);
+    else if (angle === 270 || angle === -90) rawTilt = -Number(e.beta || 0);
+    else rawTilt = Number(e.gamma || 0);
+
+    tvLastRawTilt = rawTilt;
+    if (tvTiltZero === null) tvTiltZero = rawTilt;
+
+    const delta = rawTilt - tvTiltZero;
+    let dir = 0;
+    if (Math.abs(delta) > TILT_DEADZONE) {
+      const sign = delta > 0 ? 1 : -1;
+      dir = sign * Math.min(1, (Math.abs(delta) - TILT_DEADZONE) / (TILT_MAX - TILT_DEADZONE));
+    }
+    tvTouchDir = dir;
+    if (tvTiltThumb) tvTiltThumb.style.left = `${50 + dir * 40}%`;
+  }
+
+  async function setTvControlMode(mode) {
+    if (tvTiltStatus) tvTiltStatus.textContent = '';
+    if (mode === 'tilt') {
+      if (typeof DeviceOrientationEvent === 'undefined') {
+        if (tvTiltStatus) tvTiltStatus.textContent = 'Brak czujnika przechylenia';
+        return;
+      }
+      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm !== 'granted') {
+            if (tvTiltStatus) tvTiltStatus.textContent = 'Brak zgody na czujnik ruchu';
+            return;
+          }
+        } catch {
+          if (tvTiltStatus) tvTiltStatus.textContent = 'Nie udało się włączyć czujnika';
+          return;
+        }
+      }
+      tvControlMode = 'tilt';
+      tvTiltZero = null;
+      tvTouchDir = 0;
+      if (!tvTiltListening) {
+        window.addEventListener('deviceorientation', onTvDeviceOrientation, true);
+        tvTiltListening = true;
+      }
+      if (tvDpad) tvDpad.classList.add('hidden');
+      if (tvTiltGauge) tvTiltGauge.classList.remove('hidden');
+      if (tvCalibrateBtn) tvCalibrateBtn.classList.remove('hidden');
+      if (tvModeTouchBtn) tvModeTouchBtn.classList.remove('active');
+      if (tvModeTiltBtn) tvModeTiltBtn.classList.add('active');
+      if (tvTiltThumb) tvTiltThumb.style.left = '50%';
+      try { navigator.vibrate?.(20); } catch {}
+    } else {
+      tvControlMode = 'touch';
+      tvTouchDir = 0;
+      if (tvTiltGauge) tvTiltGauge.classList.add('hidden');
+      if (tvCalibrateBtn) tvCalibrateBtn.classList.add('hidden');
+      if (tvDpad) tvDpad.classList.remove('hidden');
+      if (tvModeTiltBtn) tvModeTiltBtn.classList.remove('active');
+      if (tvModeTouchBtn) tvModeTouchBtn.classList.add('active');
+      try { navigator.vibrate?.(15); } catch {}
+    }
+  }
+
+  if (toggleTouchBtn) {
+    toggleTouchBtn.addEventListener('click', () => {
+      touchControlsForced = !shouldShowTvMobileControls();
+      tvRotateDismissed = false;
+      updateTvMobileUI();
+    });
+  }
+  if (tvDismissRotateBtn) {
+    tvDismissRotateBtn.addEventListener('click', () => {
+      tvRotateDismissed = true;
+      updateTvMobileUI();
+    });
+  }
+  if (tvModeTouchBtn) tvModeTouchBtn.addEventListener('click', () => setTvControlMode('touch'));
+  if (tvModeTiltBtn) tvModeTiltBtn.addEventListener('click', () => setTvControlMode('tilt'));
+  if (tvCalibrateBtn) {
+    tvCalibrateBtn.addEventListener('click', () => {
+      tvTiltZero = tvLastRawTilt;
+      tvTouchDir = 0;
+      if (tvTiltThumb) tvTiltThumb.style.left = '50%';
+      if (tvTiltStatus) {
+        tvTiltStatus.textContent = 'Wyzerowano! ✓';
+        setTimeout(() => { tvTiltStatus.textContent = ''; }, 1100);
+      }
+      try { navigator.vibrate?.(15); } catch {}
+    });
+  }
+
+  if (tvDpad) {
+    let activePtr = null;
+    const setFromEvent = (e) => {
+      const rect = tvDpad.getBoundingClientRect();
+      const dir = (e.clientX - rect.left) < rect.width / 2 ? -1 : 1;
+      tvTouchDir = dir;
+      if (tvBtnLeft) tvBtnLeft.classList.toggle('active', dir < 0);
+      if (tvBtnRight) tvBtnRight.classList.toggle('active', dir > 0);
+    };
+    tvDpad.addEventListener('pointerdown', (e) => {
+      if (tvControlMode !== 'touch') return;
+      e.preventDefault();
+      activePtr = e.pointerId;
+      tvDpad.setPointerCapture?.(e.pointerId);
+      setFromEvent(e);
+      try { navigator.vibrate?.(10); } catch {}
+    });
+    tvDpad.addEventListener('pointermove', (e) => {
+      if (tvControlMode !== 'touch' || e.pointerId !== activePtr) return;
+      e.preventDefault();
+      setFromEvent(e);
+    });
+    const endTvDpad = (e) => {
+      if (e.pointerId !== activePtr) return;
+      activePtr = null;
+      tvTouchDir = 0;
+      if (tvBtnLeft) tvBtnLeft.classList.remove('active');
+      if (tvBtnRight) tvBtnRight.classList.remove('active');
+    };
+    tvDpad.addEventListener('pointerup', endTvDpad);
+    tvDpad.addEventListener('pointercancel', endTvDpad);
+  }
+
+  function animateTvDashCooldown() {
+    const remaining = tvDashReadyAt - Date.now();
+    if (remaining <= 0) {
+      if (tvDashFill) tvDashFill.style.transform = 'scaleX(0)';
+      tvDashRaf = null;
+      return;
+    }
+    if (tvDashFill) tvDashFill.style.transform = `scaleX(${(remaining / (DASH_COOLDOWN * 1000)).toFixed(3)})`;
+    tvDashRaf = requestAnimationFrame(animateTvDashCooldown);
+  }
+
+  if (tvDashBtn) {
+    tvDashBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const now = Date.now();
+      if (now < tvDashReadyAt) return;
+      tvDashReadyAt = now + DASH_COOLDOWN * 1000;
+      tvDashQueued = true;
+      try { navigator.vibrate?.(30); } catch {}
+      if (!tvDashRaf) tvDashRaf = requestAnimationFrame(animateTvDashCooldown);
+    });
+  }
+
+  window.addEventListener('resize', updateTvMobileUI);
+  window.addEventListener('orientationchange', () => {
+    tvTiltZero = null;
+    updateTvMobileUI();
+  });
 
   const savedRoom = sessionStorage.getItem('kocie_tv_room');
   const validSaved = savedRoom && /^[A-Z]{4}$/.test(savedRoom) ? savedRoom : null;

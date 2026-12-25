@@ -89,7 +89,10 @@ h1, h2, .c-btn, .pad-timer, .dash-lbl, .mode-btn {
 /* JOIN */
 #joinScreen, #readyScreen, #resultsScreen {
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 
 .join-card, .ready-card {
