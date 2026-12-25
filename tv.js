@@ -1,0 +1,1783 @@
+(() => {
+  'use strict';
+
+  const PEER_PREFIX = 'kocie-sanie-2026-';
+  const PEER_OPTIONS = {
+    debug: 1,
+    pingInterval: 5000,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun3.l.google.com:19302' },
+      ],
+    },
+  };
+
+  const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const DISCONNECT_GRACE_MS = 10_000;
+  const VALID_DURATIONS = new Set([60, 90, 120]);
+
+  const ROSTER = [
+    { id: 'ja', name: 'Ja', color: '#e11d48', avatar: './assets/avatars/avatar_ja.png' },
+    { id: 'inez', name: 'Inez', color: '#8b5cf6', avatar: './assets/avatars/avatar_inez.png' },
+    { id: 'tymek', name: 'Tymek', color: '#0ea5e9', avatar: './assets/avatars/avatar_tymek.png' },
+    { id: 'mamiszon', name: 'Mamiszon', color: '#f59e0b', avatar: './assets/avatars/avatar_mamiszon.png' },
+    { id: 'tatiszon', name: 'Tatiszon', color: '#10b981', avatar: './assets/avatars/avatar_tatiszon.png' },
+  ];
+
+  const LOGICAL_W = 1600;
+  const LOGICAL_H = 900;
+  const GROUND_Y = 770;
+  const SLEIGH_Y = 135;
+  const DASH_DURATION = 0.22;
+  const DASH_COOLDOWN = 1.8;
+  const STUN_DURATION = 1.1;
+  const TURBO_DURATION = 5.0;
+
+  // Web Audio Synthesizer
+  class SoundFX {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+    }
+    ensure() {
+      if (this.muted) return null;
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) this.ctx = new AC();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+    toggle() {
+      this.muted = !this.muted;
+      return this.muted;
+    }
+    tone(freq, dur, type = 'sine', vol = 0.14, delay = 0, slideTo = null) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const t = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      if (slideTo !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), t + dur);
+      }
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(vol, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+    join() {
+      this.tone(523.25, 0.12, 'triangle', 0.15, 0);
+      this.tone(659.25, 0.16, 'triangle', 0.15, 0.08);
+      this.tone(783.99, 0.22, 'triangle', 0.15, 0.16);
+    }
+    countdown(go = false) {
+      if (go) {
+        this.tone(523.25, 0.12, 'triangle', 0.18, 0);
+        this.tone(659.25, 0.12, 'triangle', 0.18, 0.06);
+        this.tone(783.99, 0.14, 'triangle', 0.18, 0.12);
+        this.tone(1046.5, 0.35, 'triangle', 0.2, 0.18);
+      } else {
+        this.tone(440, 0.16, 'sine', 0.16, 0);
+      }
+    }
+    catch(combo = 1) {
+      const semi = Math.min(combo - 1, 8);
+      const base = 523.25 * Math.pow(2, semi / 12);
+      this.tone(base, 0.13, 'triangle', 0.13, 0, base * 1.25);
+    }
+    golden() {
+      const notes = [587.33, 739.99, 880, 1174.66];
+      notes.forEach((n, i) => this.tone(n, 0.22, 'triangle', 0.14, i * 0.055));
+    }
+    turbo() {
+      this.tone(330, 0.25, 'sawtooth', 0.07, 0, 987.77);
+      this.tone(659.25, 0.28, 'triangle', 0.12, 0.1, 1318.5);
+    }
+    coal() {
+      this.tone(190, 0.24, 'sawtooth', 0.15, 0, 72);
+      this.tone(130, 0.28, 'square', 0.08, 0.05, 55);
+    }
+    dash() {
+      this.tone(260, 0.12, 'sine', 0.08, 0, 580);
+    }
+    catDrop(isBad = false) {
+      if (isBad) this.tone(420, 0.08, 'triangle', 0.04, 0, 290);
+      else this.tone(680, 0.07, 'sine', 0.035, 0, 860);
+    }
+    frenzy() {
+      const notes = [659.25, 659.25, 783.99, 1046.5, 987.77, 1174.66];
+      notes.forEach((n, i) => this.tone(n, 0.18, 'triangle', 0.16, i * 0.09));
+    }
+    victory() {
+      const fanfare = [
+        [523.25, 0], [659.25, 0.12], [783.99, 0.24],
+        [1046.5, 0.38], [783.99, 0.56], [1046.5, 0.7],
+      ];
+      fanfare.forEach(([f, d]) => this.tone(f, 0.32, 'triangle', 0.17, d));
+    }
+  }
+
+  const sfx = new SoundFX();
+
+  // DOM refs
+  const screens = {
+    lobby: document.getElementById('lobbyScreen'),
+    game: document.getElementById('gameScreen'),
+    results: document.getElementById('resultsScreen'),
+  };
+  const bgSnowCanvas = document.getElementById('bgSnow');
+  const bgSnowCtx = bgSnowCanvas.getContext('2d');
+  const lobbyRosterEl = document.getElementById('lobbyRoster');
+  const qrImageEl = document.getElementById('qrImage');
+  const qrLoadingEl = document.getElementById('qrLoading');
+  const connStatusEl = document.getElementById('connStatus');
+  const roomCodeTextEl = document.getElementById('roomCodeText');
+  const joinUrlTextEl = document.getElementById('joinUrlText');
+  const startBtn = document.getElementById('startBtn');
+  const lobbyStatusEl = document.getElementById('lobbyStatus');
+  const durButtons = Array.from(document.querySelectorAll('.dur-btn'));
+  const muteBtns = [
+    document.getElementById('muteBtnLobby'),
+    document.getElementById('muteBtnGame'),
+  ];
+  const fullscreenBtn = document.getElementById('fullscreenBtn');
+  const backToLobbyBtn = document.getElementById('backToLobbyBtn');
+  const playAgainBtn = document.getElementById('playAgainBtn');
+  const resultsLobbyBtn = document.getElementById('resultsLobbyBtn');
+
+  const hudScoresEl = document.getElementById('hudScores');
+  const hudTimerEl = document.getElementById('hudTimer');
+  const frenzyBannerEl = document.getElementById('frenzyBanner');
+  const countdownOverlayEl = document.getElementById('countdownOverlay');
+  const countdownNumberEl = document.getElementById('countdownNumber');
+  const countdownSubEl = document.getElementById('countdownSub');
+  const podiumGridEl = document.getElementById('podiumGrid');
+  const otherRanksEl = document.getElementById('otherRanks');
+
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  // Preload avatar images
+  const images = {};
+  function preloadImage(key, src) {
+    const img = new Image();
+    img.src = src;
+    images[key] = img;
+  }
+  preloadImage('cat_astrid', './assets/avatars/cat_astrid.png');
+  preloadImage('cat_brownie', './assets/avatars/cat_brownie.png');
+  preloadImage('cat_misia', './assets/avatars/cat_misia.png');
+  ROSTER.forEach((r) => preloadImage(`av_${r.id}`, r.avatar));
+
+  // Room & PeerJS state
+  let peer = null;
+  let roomCode = '';
+  let duration = 90;
+  let phase = 'lobby';
+  let controllerHostClientId = null;
+  let lastResults = null;
+  const phoneClients = new Map(); // clientId -> { clientId, conn, avatarId, connected, disconnectedAt }
+  const connToClientId = new WeakMap();
+  const localKeyboardIds = new Set();
+  const knownTakenIds = new Set();
+
+  // Game world state
+  let gamePlayers = [];
+  let items = [];
+  let particles = [];
+  let popups = [];
+  let snowflakes = [];
+  let bgFlakes = [];
+  let stars = [];
+  let pines = [];
+  let cabins = [];
+  let sleigh = { x: LOGICAL_W / 2, vx: 210, dir: 1, bobT: 0, trail: [] };
+  const cats = [
+    { id: 'astrid', name: 'Astrid', imgKey: 'cat_astrid', offsetX: -78, hop: 0, bubble: '', bubbleT: 0, color: '#38bdf8' },
+    { id: 'misia', name: 'Misia', imgKey: 'cat_misia', offsetX: 0, hop: 0, bubble: '', bubbleT: 0, color: '#fbbf24' },
+    { id: 'brownie', name: 'Brownie', imgKey: 'cat_brownie', offsetX: 78, hop: 0, bubble: '', bubbleT: 0, color: '#f43f5e' },
+  ];
+  let timeLeft = 90;
+  let countdownVal = 3;
+  let countdownTimer = 0;
+  let dropTimer = 0.6;
+  let frenzyTriggered = false;
+  let screenShake = 0;
+  let lastHudBroadcast = 0;
+  let lastFrame = performance.now();
+  let animTime = 0;
+
+  const keys = { left: false, right: false, dash: false };
+
+  function generateRoomCode() {
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+      code += ROOM_ALPHABET[Math.floor(Math.random() * ROOM_ALPHABET.length)];
+    }
+    return code;
+  }
+
+  function setConnStatus(cls, text) {
+    connStatusEl.className = `conn-pill ${cls}`;
+    connStatusEl.textContent = text;
+  }
+
+  function getPlayersSnapshot() {
+    const now = Date.now();
+    return ROSTER.map((r) => {
+      let owner = null;
+      for (const c of phoneClients.values()) {
+        if (c.avatarId === r.id) {
+          const expired = !c.connected && c.disconnectedAt && now - c.disconnectedAt > DISCONNECT_GRACE_MS;
+          if (!expired) {
+            owner = c;
+            break;
+          }
+        }
+      }
+      return {
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        avatar: r.avatar,
+        taken: Boolean(owner),
+        connected: Boolean(owner?.connected),
+        clientId: owner?.clientId || null,
+        isHost: Boolean(owner && owner.clientId === controllerHostClientId),
+      };
+    });
+  }
+
+  function ensureControllerHost() {
+    const current = controllerHostClientId ? phoneClients.get(controllerHostClientId) : null;
+    if (current && current.connected && current.avatarId) return;
+    let nextHost = null;
+    for (const c of phoneClients.values()) {
+      if (c.connected && c.avatarId) {
+        nextHost = c.clientId;
+        break;
+      }
+    }
+    controllerHostClientId = nextHost;
+  }
+
+  function sendConn(conn, payload) {
+    if (conn && conn.open) {
+      try { conn.send(payload); } catch {}
+    }
+  }
+
+  function broadcastPhones(payload) {
+    for (const c of phoneClients.values()) {
+      if (c.connected && c.conn && c.conn.open) {
+        sendConn(c.conn, payload);
+      }
+    }
+  }
+
+  function releaseExpiredAvatars() {
+    const now = Date.now();
+    let changed = false;
+    for (const c of phoneClients.values()) {
+      if (!c.connected && c.avatarId && c.disconnectedAt && now - c.disconnectedAt > DISCONNECT_GRACE_MS) {
+        c.avatarId = null;
+        changed = true;
+      }
+    }
+    if (changed) syncPlayersAndBroadcast();
+  }
+
+  function syncPlayersAndBroadcast() {
+    ensureControllerHost();
+    const players = getPlayersSnapshot();
+
+    const prevTaken = new Set(knownTakenIds);
+    knownTakenIds.clear();
+    players.forEach((p) => {
+      if (p.taken) {
+        knownTakenIds.add(p.id);
+        localKeyboardIds.delete(p.id);
+        if (!prevTaken.has(p.id) && phase === 'lobby') {
+          sfx.join();
+        }
+      }
+    });
+
+    renderLobby();
+    broadcastPhones({
+      type: 'players_update',
+      roomCode,
+      phase,
+      duration,
+      controllerHostClientId,
+      players,
+    });
+  }
+
+  function findClientByAvatar(avatarId) {
+    for (const c of phoneClients.values()) {
+      if (c.avatarId === avatarId && c.connected && c.conn && c.conn.open) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  function handlePhoneMessage(conn, msg) {
+    if (!msg || typeof msg.type !== 'string') return;
+
+    if (msg.type === 'phone_join') {
+      releaseExpiredAvatars();
+      const incomingId = typeof msg.clientId === 'string' && msg.clientId.trim()
+        ? msg.clientId.trim().slice(0, 64)
+        : `c_${Math.random().toString(36).slice(2, 12)}`;
+
+      connToClientId.set(conn, incomingId);
+
+      let client = phoneClients.get(incomingId);
+      if (!client) {
+        client = {
+          clientId: incomingId,
+          conn,
+          avatarId: null,
+          connected: true,
+          disconnectedAt: null,
+        };
+        phoneClients.set(incomingId, client);
+      } else {
+        if (client.conn && client.conn !== conn) {
+          try { client.conn.close(); } catch {}
+        }
+        client.conn = conn;
+        client.connected = true;
+        client.disconnectedAt = null;
+      }
+
+      ensureControllerHost();
+      sendConn(conn, {
+        type: 'room_state',
+        roomCode,
+        clientId: incomingId,
+        avatarId: client.avatarId,
+        phase,
+        duration,
+        controllerHostClientId,
+        isHost: incomingId === controllerHostClientId,
+        roster: ROSTER,
+        players: getPlayersSnapshot(),
+        lastResults,
+      });
+      syncPlayersAndBroadcast();
+      return;
+    }
+
+    const clientId = connToClientId.get(conn);
+    if (!clientId) return;
+    const client = phoneClients.get(clientId);
+    if (!client) return;
+
+    if (msg.type === 'select_avatar') {
+      const avatarId = msg.avatarId;
+      if (!ROSTER.some((r) => r.id === avatarId)) return;
+
+      releaseExpiredAvatars();
+      const now = Date.now();
+      let blocked = false;
+      for (const other of phoneClients.values()) {
+        if (other.clientId !== clientId && other.avatarId === avatarId) {
+          const expired = !other.connected && other.disconnectedAt && now - other.disconnectedAt > DISCONNECT_GRACE_MS;
+          if (!expired) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) {
+        sendConn(conn, {
+          type: 'select_rejected',
+          avatarId,
+          message: 'Ta postać jest już zajęta!',
+        });
+        return;
+      }
+      client.avatarId = avatarId;
+      ensureControllerHost();
+      sendConn(conn, {
+        type: 'avatar_selected',
+        avatarId,
+        isHost: clientId === controllerHostClientId,
+      });
+      syncPlayersAndBroadcast();
+      return;
+    }
+
+    if (msg.type === 'release_avatar') {
+      client.avatarId = null;
+      ensureControllerHost();
+      sendConn(conn, {
+        type: 'avatar_selected',
+        avatarId: null,
+        isHost: false,
+      });
+      syncPlayersAndBroadcast();
+      return;
+    }
+
+    if (msg.type === 'set_duration') {
+      const d = Number(msg.duration);
+      if (VALID_DURATIONS.has(d)) {
+        duration = d;
+        updateDurationUI();
+        syncPlayersAndBroadcast();
+      }
+      return;
+    }
+
+    if (msg.type === 'host_command') {
+      if (clientId !== controllerHostClientId) return;
+      if (msg.command === 'start' && phase === 'lobby') {
+        startGame();
+      } else if (msg.command === 'restart' && (phase === 'results' || phase === 'playing')) {
+        startGame();
+      } else if (msg.command === 'lobby') {
+        returnToLobby();
+      }
+      return;
+    }
+
+    if (msg.type === 'input') {
+      if (!client.avatarId) return;
+      const gp = gamePlayers.find((p) => p.id === client.avatarId);
+      if (gp) {
+        const rawDir = Number(msg.dir);
+        gp.inputDir = rawDir < 0 ? -1 : rawDir > 0 ? 1 : 0;
+        if (msg.dash) triggerDash(gp);
+      }
+    }
+  }
+
+  async function renderQrForRoom(code) {
+    qrLoadingEl.style.display = 'block';
+    const joinUrlObj = new URL('./play.html', window.location.href);
+    joinUrlObj.searchParams.set('room', code);
+    const joinUrl = joinUrlObj.toString();
+    joinUrlTextEl.textContent = joinUrl.replace(/^https?:\/\//, '');
+
+    try {
+      const dataUrl = await window.QRCode.toDataURL(joinUrl, {
+        width: 320,
+        margin: 2,
+        color: {
+          dark: '#14192d',
+          light: '#ffffff',
+        },
+        errorCorrectionLevel: 'M',
+      });
+      qrImageEl.src = dataUrl;
+      qrLoadingEl.style.display = 'none';
+    } catch (err) {
+      console.error('QR generation failed:', err);
+      qrLoadingEl.textContent = 'Błąd QR';
+    }
+  }
+
+  function initHostPeer(preferredCode) {
+    if (peer) {
+      try { peer.destroy(); } catch {}
+    }
+    roomCode = preferredCode || generateRoomCode();
+    sessionStorage.setItem('kocie_tv_room', roomCode);
+    roomCodeTextEl.textContent = roomCode;
+    setConnStatus('warn', '🟡 Łączenie pokoju…');
+
+    peer = new window.Peer(`${PEER_PREFIX}${roomCode}`, PEER_OPTIONS);
+
+    peer.on('open', () => {
+      setConnStatus('ok', '🟢 Gotowy do skanowania');
+      renderQrForRoom(roomCode);
+      renderLobby();
+    });
+
+    peer.on('connection', (conn) => {
+      conn.on('data', (data) => handlePhoneMessage(conn, data));
+      conn.on('close', () => {
+        const cid = connToClientId.get(conn);
+        if (!cid) return;
+        const client = phoneClients.get(cid);
+        if (client && client.conn === conn) {
+          client.connected = false;
+          client.disconnectedAt = Date.now();
+          syncPlayersAndBroadcast();
+          setTimeout(releaseExpiredAvatars, DISCONNECT_GRACE_MS + 500);
+        }
+      });
+      conn.on('error', (err) => {
+        console.warn('Phone conn error:', err);
+      });
+    });
+
+    peer.on('disconnected', () => {
+      setConnStatus('warn', '🟡 Ponowne łączenie…');
+      setTimeout(() => {
+        if (peer && !peer.destroyed) {
+          try { peer.reconnect(); } catch {}
+        }
+      }, 1200);
+    });
+
+    peer.on('error', (err) => {
+      console.error('Peer error:', err);
+      if (err && err.type === 'unavailable-id') {
+        initHostPeer(generateRoomCode());
+      } else {
+        setConnStatus('err', '🔴 Problem z siecią — odśwież stronę');
+      }
+    });
+  }
+
+  // Scenery init
+  function initScenery() {
+    stars = Array.from({ length: 75 }, () => ({
+      x: Math.random() * LOGICAL_W,
+      y: Math.random() * 480,
+      r: 0.8 + Math.random() * 2.2,
+      p: Math.random() * Math.PI * 2,
+      s: 1.5 + Math.random() * 2.5,
+    }));
+    snowflakes = Array.from({ length: 95 }, () => ({
+      x: Math.random() * LOGICAL_W,
+      y: Math.random() * LOGICAL_H,
+      r: 1.4 + Math.random() * 3.2,
+      vy: 38 + Math.random() * 68,
+      vx: -18 + Math.random() * 36,
+      w: Math.random() * Math.PI * 2,
+    }));
+    pines = [];
+    for (let i = 0; i < 18; i++) {
+      pines.push({
+        x: (i * 98) + (Math.random() * 40 - 20),
+        scale: 0.68 + Math.random() * 0.58,
+        layer: i % 2,
+      });
+    }
+    cabins = [
+      { x: 180, scale: 0.9 },
+      { x: 1380, scale: 1.05 },
+    ];
+  }
+  initScenery();
+
+  function resizeBgSnow() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    bgSnowCanvas.width = window.innerWidth * dpr;
+    bgSnowCanvas.height = window.innerHeight * dpr;
+    bgSnowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgFlakes = Array.from({ length: 65 }, () => ({
+      x: Math.random() * window.innerWidth,
+      y: Math.random() * window.innerHeight,
+      r: 1.5 + Math.random() * 3,
+      vy: 24 + Math.random() * 48,
+      sway: Math.random() * Math.PI * 2,
+    }));
+  }
+  resizeBgSnow();
+  window.addEventListener('resize', resizeBgSnow);
+
+  function showScreen(name) {
+    phase = name;
+    Object.entries(screens).forEach(([k, el]) => {
+      const target = (name === 'countdown' || name === 'playing') ? 'game' : name;
+      el.classList.toggle('active', k === target);
+    });
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function updateMuteUI() {
+    const icon = sfx.muted ? '🔇' : '🔊';
+    muteBtns.forEach((b) => { b.textContent = icon; });
+  }
+  muteBtns.forEach((b) => {
+    b.addEventListener('click', () => {
+      sfx.toggle();
+      updateMuteUI();
+    });
+  });
+
+  fullscreenBtn.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  });
+
+  durButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      duration = Number(btn.dataset.dur);
+      updateDurationUI();
+      syncPlayersAndBroadcast();
+    });
+  });
+
+  function updateDurationUI() {
+    durButtons.forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.dur) === duration);
+    });
+  }
+
+  startBtn.addEventListener('click', () => startGame());
+  playAgainBtn.addEventListener('click', () => startGame());
+  backToLobbyBtn.addEventListener('click', () => returnToLobby());
+  resultsLobbyBtn.addEventListener('click', () => returnToLobby());
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+      keys.dash = true;
+      if (phase === 'playing') e.preventDefault();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.dash = false;
+  });
+
+  function getActiveRosterEntries() {
+    const active = [];
+    const players = getPlayersSnapshot();
+    for (const p of players) {
+      if (p.taken || localKeyboardIds.has(p.id)) {
+        active.push({
+          ...p,
+          isKeyboard: localKeyboardIds.has(p.id) && !p.taken,
+        });
+      }
+    }
+    return active;
+  }
+
+  function renderLobby() {
+    const source = getPlayersSnapshot();
+    lobbyRosterEl.innerHTML = '';
+    for (const p of source) {
+      const isPhone = Boolean(p.taken);
+      const isKb = localKeyboardIds.has(p.id) && !isPhone;
+      const joined = isPhone || isKb;
+
+      const card = document.createElement('div');
+      card.className = `player-card${joined ? ' joined' : ''}${isKb ? ' keyboard' : ''}`;
+      card.style.setProperty('--p-color', p.color);
+
+      const statusText = isPhone
+        ? (p.connected ? 'Gotowy! ✓' : 'Łączenie…')
+        : isKb
+          ? 'Klawiatura ⌨️'
+          : 'Wolne';
+
+      card.innerHTML = `
+        <div class="player-avatar-ring">
+          ${p.isHost ? '<div class="host-crown" title="Pilot gry">👑</div>' : ''}
+          <img src="${p.avatar}" alt="${p.name}" />
+        </div>
+        <div class="player-name">${p.name}</div>
+        <div class="player-status">${statusText}</div>
+      `;
+
+      card.addEventListener('click', () => {
+        if (isPhone) return;
+        if (localKeyboardIds.has(p.id)) {
+          localKeyboardIds.delete(p.id);
+        } else {
+          localKeyboardIds.add(p.id);
+          sfx.join();
+        }
+        renderLobby();
+      });
+
+      lobbyRosterEl.appendChild(card);
+    }
+
+    const activeCount = getActiveRosterEntries().length;
+    startBtn.disabled = activeCount === 0;
+    if (activeCount === 0) {
+      lobbyStatusEl.textContent = 'Zeskanuj kod QR lub kliknij postać, by zagrać z klawiatury';
+    } else if (activeCount === 1) {
+      lobbyStatusEl.textContent = '1 gracz gotowy — możecie zaczynać albo poczekać na resztę!';
+    } else {
+      lobbyStatusEl.textContent = `${activeCount} graczy gotowych do łapania prezentów!`;
+    }
+  }
+
+  function startGame() {
+    const active = getActiveRosterEntries();
+    if (active.length === 0) return;
+
+    sfx.ensure();
+    lastResults = null;
+    frenzyTriggered = false;
+    frenzyBannerEl.classList.add('hidden');
+    items = [];
+    particles = [];
+    popups = [];
+    screenShake = 0;
+    timeLeft = duration;
+    dropTimer = 0.45;
+    sleigh = { x: LOGICAL_W / 2, vx: 215, dir: 1, bobT: 0, trail: [] };
+    cats.forEach((c) => { c.hop = 0; c.bubble = ''; c.bubbleT = 0; });
+
+    const spacing = LOGICAL_W / (active.length + 1);
+    gamePlayers = active.map((p, i) => ({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      avatar: p.avatar,
+      imgKey: `av_${p.id}`,
+      isKeyboard: p.isKeyboard,
+      x: spacing * (i + 1),
+      vx: 0,
+      facing: 1,
+      inputDir: 0,
+      dashTime: 0,
+      dashCooldown: 0,
+      dashCount: 0,
+      turboTime: 0,
+      stunTime: 0,
+      score: 0,
+      combo: 0,
+      maxCombo: 0,
+      goldenCount: 0,
+      coalCount: 0,
+      catchCount: 0,
+      bounceT: 0,
+      scarfPhase: Math.random() * Math.PI * 2,
+    }));
+
+    hudTimerEl.textContent = formatTime(timeLeft);
+    hudTimerEl.classList.remove('urgent');
+    renderHud();
+
+    showScreen('countdown');
+    countdownVal = 3;
+    countdownTimer = 0.9;
+    countdownNumberEl.textContent = '3';
+    countdownSubEl.textContent = 'Przygotujcie koszyki!';
+    countdownOverlayEl.classList.remove('hidden');
+    sfx.countdown(false);
+
+    broadcastPhones({
+      type: 'phase_change',
+      phase: 'countdown',
+      timeLeft: duration,
+      duration,
+      activeAvatarIds: gamePlayers.map((p) => p.id),
+    });
+  }
+
+  function returnToLobby() {
+    lastResults = null;
+    frenzyBannerEl.classList.add('hidden');
+    countdownOverlayEl.classList.add('hidden');
+    showScreen('lobby');
+    broadcastPhones({
+      type: 'phase_change',
+      phase: 'lobby',
+      timeLeft: duration,
+      duration,
+    });
+    renderLobby();
+  }
+
+  function finishGame() {
+    showScreen('results');
+    frenzyBannerEl.classList.add('hidden');
+    sfx.victory();
+
+    const sorted = [...gamePlayers].sort((a, b) => b.score - a.score || b.catchCount - a.catchCount);
+    const awardsMap = {};
+    sorted.forEach((p) => { awardsMap[p.id] = []; });
+    if (sorted[0]) awardsMap[sorted[0].id].push('🏆 Mistrz Prezentów');
+
+    const topMisia = [...gamePlayers].sort((a, b) => b.goldenCount - a.goldenCount)[0];
+    if (topMisia && topMisia.goldenCount > 0) awardsMap[topMisia.id].push('✨ Ulubieniec Misi');
+
+    const topCoal = [...gamePlayers].sort((a, b) => b.coalCount - a.coalCount)[0];
+    if (topCoal && topCoal.coalCount > 0) awardsMap[topCoal.id].push('😈 Ofiara Brownie');
+
+    const topDash = [...gamePlayers].sort((a, b) => b.dashCount - a.dashCount)[0];
+    if (topDash && topDash.dashCount >= 3) awardsMap[topDash.id].push('💨 Śnieżna Błyskawica');
+
+    const resultsPayload = sorted.map((p, idx) => ({
+      rank: idx + 1,
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      avatar: p.avatar,
+      score: p.score,
+      catches: p.catchCount,
+      goldenCount: p.goldenCount,
+      coalCount: p.coalCount,
+      awards: awardsMap[p.id],
+    }));
+
+    lastResults = resultsPayload;
+    renderResults(resultsPayload);
+    broadcastPhones({ type: 'game_results', results: resultsPayload });
+  }
+
+  function renderResults(results) {
+    podiumGridEl.innerHTML = '';
+    otherRanksEl.innerHTML = '';
+    const medals = ['🥇', '🥈', '🥉'];
+
+    results.slice(0, 3).forEach((r, idx) => {
+      const slot = document.createElement('div');
+      slot.className = `podium-slot rank-${idx + 1}`;
+      slot.style.setProperty('--p-color', r.color);
+      const tags = (r.awards || []).map((a) => `<span class="award-tag">${a}</span>`).join('');
+      slot.innerHTML = `
+        <div class="podium-medal">${medals[idx]}</div>
+        <div class="podium-avatar"><img src="${r.avatar}" alt="${r.name}" /></div>
+        <div class="podium-name">${r.name}</div>
+        <div class="podium-score">${r.score} pkt</div>
+        <div class="award-tags">${tags}</div>
+      `;
+      podiumGridEl.appendChild(slot);
+    });
+
+    results.slice(3).forEach((r) => {
+      const card = document.createElement('div');
+      card.className = 'other-rank-card';
+      card.style.setProperty('--p-color', r.color);
+      card.innerHTML = `
+        <span>#${r.rank}</span>
+        <img src="${r.avatar}" alt="${r.name}" />
+        <span>${r.name}</span>
+        <strong>${r.score} pkt</strong>
+      `;
+      otherRanksEl.appendChild(card);
+    });
+  }
+
+  function renderHud() {
+    const sorted = [...gamePlayers].sort((a, b) => b.score - a.score);
+    const leaderId = sorted[0] && sorted[0].score > 0 ? sorted[0].id : null;
+    hudScoresEl.innerHTML = '';
+    for (const p of gamePlayers) {
+      const pill = document.createElement('div');
+      pill.className = 'hud-pill';
+      pill.style.setProperty('--p-color', p.color);
+      const comboTxt = p.combo >= 3 ? `<span class="hp-combo">x${p.combo}</span>` : '';
+      pill.innerHTML = `
+        <img src="${p.avatar}" alt="${p.name}" />
+        <div>
+          <div class="hp-name">${p.id === leaderId ? '👑 ' : ''}${p.name}</div>
+          <div class="hp-score">${p.score}${comboTxt}</div>
+        </div>
+      `;
+      hudScoresEl.appendChild(pill);
+    }
+  }
+
+  function triggerDash(p) {
+    if (phase !== 'playing') return;
+    if (p.dashCooldown > 0 || p.stunTime > 0) return;
+    p.dashTime = DASH_DURATION;
+    p.dashCooldown = DASH_COOLDOWN;
+    p.dashCount++;
+    if (p.inputDir !== 0) p.facing = p.inputDir;
+    sfx.dash();
+    spawnBurst(p.x, GROUND_Y - 12, p.color, 10, 180);
+  }
+
+  function spawnBurst(x, y, color, count = 14, speed = 220) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = speed * (0.35 + Math.random() * 0.75);
+      particles.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 60,
+        r: 3 + Math.random() * 4.5,
+        color,
+        life: 0.45 + Math.random() * 0.35,
+        maxLife: 0.8,
+      });
+    }
+  }
+
+  function addPopup(x, y, text, color) {
+    popups.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
+  }
+
+  function spawnCatItem() {
+    const frenzy = timeLeft <= 20;
+    const roll = Math.random();
+    let catIdx, type;
+
+    if (roll < 0.42) {
+      catIdx = 0;
+      type = Math.random() < 0.65 ? 'gift' : 'pierog';
+    } else if (roll < 0.69) {
+      catIdx = 1;
+      type = Math.random() < (frenzy ? 0.8 : 0.72) ? 'golden' : 'turbo';
+    } else {
+      catIdx = 2;
+      type = Math.random() < (frenzy ? 0.68 : 0.58) ? 'coal' : 'yarn';
+    }
+
+    const cat = cats[catIdx];
+    const x = Math.max(70, Math.min(LOGICAL_W - 70, sleigh.x + cat.offsetX));
+    const y = SLEIGH_Y + 34;
+
+    cat.hop = 1.0;
+    cat.bubbleT = 0.75;
+    if (type === 'gift') cat.bubble = 'Prezent!';
+    else if (type === 'pierog') cat.bubble = 'Pieróg!';
+    else if (type === 'golden') cat.bubble = 'Złoty! ✨';
+    else if (type === 'turbo') cat.bubble = 'Turbo! ⭐';
+    else if (type === 'coal') cat.bubble = 'Psik! 😈';
+    else cat.bubble = 'Kłębek!';
+
+    const giftColors = ['#e11d48', '#2563eb', '#16a34a', '#9333ea', '#ea580c'];
+    const baseVy = frenzy ? 290 : 220;
+    const item = {
+      type,
+      x, y,
+      baseX: x,
+      vx: (Math.random() - 0.5) * 90,
+      vy: baseVy + Math.random() * 65,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 3.5,
+      radius: type === 'golden' ? 28 : type === 'coal' ? 24 : 26,
+      bounced: false,
+      age: 0,
+      color: giftColors[Math.floor(Math.random() * giftColors.length)],
+      fromCat: cat.id,
+    };
+
+    if (type === 'golden') item.vy *= 1.24;
+    if (type === 'coal') item.vy *= 1.08;
+    if (type === 'yarn') item.vy *= 0.85;
+
+    items.push(item);
+    sfx.catDrop(type === 'coal');
+  }
+
+  function updateGame(dt) {
+    animTime += dt;
+    if (screenShake > 0) screenShake = Math.max(0, screenShake - dt * 28);
+
+    for (const f of snowflakes) {
+      f.w += dt * 1.4;
+      f.x += (f.vx + Math.sin(f.w) * 18) * dt;
+      f.y += f.vy * dt;
+      if (f.y > LOGICAL_H + 10) { f.y = -10; f.x = Math.random() * LOGICAL_W; }
+      if (f.x < -10) f.x = LOGICAL_W + 10;
+      if (f.x > LOGICAL_W + 10) f.x = -10;
+    }
+
+    if (phase === 'countdown') {
+      countdownTimer -= dt;
+      if (countdownTimer <= 0) {
+        countdownVal--;
+        if (countdownVal > 0) {
+          countdownNumberEl.textContent = String(countdownVal);
+          countdownNumberEl.style.animation = 'none';
+          void countdownNumberEl.offsetWidth;
+          countdownNumberEl.style.animation = 'popIn 0.45s ease-out';
+          countdownTimer = 0.85;
+          sfx.countdown(false);
+        } else {
+          countdownOverlayEl.classList.add('hidden');
+          phase = 'playing';
+          sfx.countdown(true);
+          broadcastPhones({
+            type: 'phase_change',
+            phase: 'playing',
+            timeLeft,
+            duration,
+            activeAvatarIds: gamePlayers.map((p) => p.id),
+          });
+        }
+      }
+      return;
+    }
+
+    if (phase !== 'playing') return;
+
+    timeLeft -= dt;
+    if (timeLeft <= 20 && !frenzyTriggered) {
+      frenzyTriggered = true;
+      frenzyBannerEl.classList.remove('hidden');
+      sfx.frenzy();
+    }
+    hudTimerEl.textContent = formatTime(timeLeft);
+    hudTimerEl.classList.toggle('urgent', timeLeft <= 10);
+
+    if (timeLeft <= 0) {
+      timeLeft = 0;
+      hudTimerEl.textContent = '00:00';
+      finishGame();
+      return;
+    }
+
+    const frenzy = timeLeft <= 20;
+    sleigh.bobT += dt * 3.1;
+    const targetSpeed = frenzy ? 390 : 250;
+    if (Math.random() < dt * (frenzy ? 0.65 : 0.35)) sleigh.dir *= -1;
+    sleigh.vx += (sleigh.dir * targetSpeed - sleigh.vx) * dt * 2.5;
+    sleigh.x += sleigh.vx * dt;
+    if (sleigh.x < 165) { sleigh.x = 165; sleigh.dir = 1; }
+    if (sleigh.x > LOGICAL_W - 165) { sleigh.x = LOGICAL_W - 165; sleigh.dir = -1; }
+
+    sleigh.trail.push({
+      x: sleigh.x - sleigh.dir * 120,
+      y: SLEIGH_Y + 18 + Math.sin(sleigh.bobT) * 7,
+      life: 0.7,
+    });
+    for (let i = sleigh.trail.length - 1; i >= 0; i--) {
+      sleigh.trail[i].life -= dt * 1.4;
+      if (sleigh.trail[i].life <= 0) sleigh.trail.splice(i, 1);
+    }
+
+    cats.forEach((c) => {
+      if (c.hop > 0) c.hop = Math.max(0, c.hop - dt * 3.4);
+      if (c.bubbleT > 0) c.bubbleT = Math.max(0, c.bubbleT - dt);
+    });
+
+    dropTimer -= dt;
+    if (dropTimer <= 0) {
+      spawnCatItem();
+      const baseInterval = frenzy ? 0.36 : 0.68;
+      dropTimer = baseInterval * (0.72 + Math.random() * 0.56);
+    }
+
+    for (const p of gamePlayers) {
+      if (p.isKeyboard) {
+        p.inputDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+        if (keys.dash) {
+          triggerDash(p);
+          keys.dash = false;
+        }
+      }
+
+      if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+      if (p.dashTime > 0) p.dashTime = Math.max(0, p.dashTime - dt);
+      if (p.turboTime > 0) p.turboTime = Math.max(0, p.turboTime - dt);
+      if (p.stunTime > 0) p.stunTime = Math.max(0, p.stunTime - dt);
+      if (p.bounceT > 0) p.bounceT = Math.max(0, p.bounceT - dt * 5);
+
+      const baseSpeed = p.turboTime > 0 ? 730 : 540;
+      const moveSpeed = p.dashTime > 0 ? 1180 : p.stunTime > 0 ? 185 : baseSpeed;
+      const desiredVx = p.dashTime > 0 ? p.facing * moveSpeed : p.inputDir * moveSpeed;
+
+      p.vx += (desiredVx - p.vx) * Math.min(1, dt * (p.dashTime > 0 ? 22 : 14));
+      p.x += p.vx * dt;
+      if (p.inputDir !== 0 && p.dashTime <= 0) p.facing = p.inputDir;
+      p.x = Math.max(58, Math.min(LOGICAL_W - 58, p.x));
+      if (Math.abs(p.vx) > 20) p.scarfPhase += dt * 11;
+      else p.scarfPhase += dt * 3;
+    }
+
+    let hudDirty = false;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      it.age += dt;
+      it.rot += it.vrot * dt;
+
+      if (it.type === 'yarn') {
+        it.baseX += it.vx * dt;
+        it.x = it.baseX + Math.sin(it.age * 5.2) * 34;
+        it.vy += 120 * dt;
+      } else {
+        it.x += it.vx * dt;
+        it.vy += 200 * dt;
+      }
+      it.y += it.vy * dt;
+
+      if (it.x < 40) { it.x = 40; it.vx = Math.abs(it.vx); }
+      if (it.x > LOGICAL_W - 40) { it.x = LOGICAL_W - 40; it.vx = -Math.abs(it.vx); }
+
+      if (it.type === 'yarn' && !it.bounced && it.y >= GROUND_Y + 42) {
+        it.bounced = true;
+        it.y = GROUND_Y + 40;
+        it.vy = -440;
+        it.vx = (Math.random() - 0.5) * 200;
+        spawnBurst(it.x, GROUND_Y + 45, '#f9a8d4', 6, 120);
+      }
+
+      let caughtBy = null;
+      for (const p of gamePlayers) {
+        const catchRadius = p.turboTime > 0 ? 78 : 62;
+        const dx = Math.abs(it.x - p.x);
+        const dy = it.y - (GROUND_Y - 12);
+        if (dx < catchRadius && dy > -68 && dy < 48) {
+          caughtBy = p;
+          break;
+        }
+      }
+
+      if (caughtBy) {
+        hudDirty = true;
+        caughtBy.bounceT = 1.0;
+        const target = findClientByAvatar(caughtBy.id);
+
+        if (it.type === 'coal') {
+          caughtBy.score = Math.max(0, caughtBy.score - 15);
+          caughtBy.combo = 0;
+          caughtBy.coalCount++;
+          caughtBy.stunTime = STUN_DURATION;
+          screenShake = 11;
+          sfx.coal();
+          spawnBurst(it.x, it.y, '#475569', 18, 250);
+          addPopup(it.x, it.y - 24, '-15 🪨', '#fb7185');
+          if (target) {
+            sendConn(target.conn, {
+              type: 'player_event',
+              kind: 'coal',
+              delta: -15,
+              score: caughtBy.score,
+              combo: 0,
+              label: 'Węgielek! -15',
+            });
+          }
+        } else {
+          caughtBy.combo++;
+          caughtBy.maxCombo = Math.max(caughtBy.maxCombo, caughtBy.combo);
+          caughtBy.catchCount++;
+          const comboBonus = Math.min(20, Math.floor(caughtBy.combo / 3) * 5);
+
+          let pts = 10;
+          let label = '';
+          let burstColor = '#fde047';
+          let kind = 'catch';
+
+          if (it.type === 'gift') {
+            pts = 10 + comboBonus;
+            label = `+${pts}`;
+            burstColor = it.color;
+            sfx.catch(caughtBy.combo);
+          } else if (it.type === 'pierog') {
+            pts = 15 + comboBonus;
+            label = `+${pts} 🥟`;
+            burstColor = '#fde68a';
+            sfx.catch(caughtBy.combo + 1);
+          } else if (it.type === 'yarn') {
+            pts = 25 + comboBonus;
+            label = `+${pts} 🧶`;
+            burstColor = '#f472b6';
+            sfx.catch(caughtBy.combo + 2);
+          } else if (it.type === 'golden') {
+            pts = 30 + comboBonus;
+            caughtBy.goldenCount++;
+            label = `+${pts} ✨`;
+            burstColor = '#fbbf24';
+            kind = 'golden';
+            sfx.golden();
+          } else if (it.type === 'turbo') {
+            pts = 10;
+            caughtBy.turboTime = TURBO_DURATION;
+            label = 'TURBO! ⭐';
+            burstColor = '#38bdf8';
+            kind = 'turbo';
+            sfx.turbo();
+          }
+
+          caughtBy.score += pts;
+          if (caughtBy.combo >= 3 && it.type !== 'turbo') label += ` x${caughtBy.combo}`;
+          spawnBurst(it.x, it.y, burstColor, it.type === 'golden' ? 24 : 14, 240);
+          addPopup(it.x, it.y - 24, label, burstColor);
+          if (target) {
+            sendConn(target.conn, {
+              type: 'player_event',
+              kind,
+              delta: pts,
+              score: caughtBy.score,
+              combo: caughtBy.combo,
+              label,
+            });
+          }
+        }
+        items.splice(i, 1);
+        continue;
+      }
+
+      if (it.y > LOGICAL_H + 50) items.splice(i, 1);
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.life -= dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 420 * dt;
+      if (pt.life <= 0) particles.splice(i, 1);
+    }
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const pp = popups[i];
+      pp.life -= dt;
+      pp.y -= 68 * dt;
+      if (pp.life <= 0) popups.splice(i, 1);
+    }
+
+    if (hudDirty) renderHud();
+
+    if (animTime - lastHudBroadcast > 0.25) {
+      lastHudBroadcast = animTime;
+      const scores = {};
+      gamePlayers.forEach((p) => { scores[p.id] = { score: p.score, combo: p.combo }; });
+      broadcastPhones({
+        type: 'hud_update',
+        timeLeft: Math.ceil(timeLeft),
+        frenzy,
+        scores,
+      });
+    }
+  }
+
+  function drawCircleImage(c, img, cx, cy, r, ringColor, ringWidth = 5) {
+    c.save();
+    c.beginPath();
+    c.arc(cx, cy, r + ringWidth, 0, Math.PI * 2);
+    c.fillStyle = ringColor;
+    c.fill();
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.clip();
+    if (img && img.complete && img.naturalWidth > 0) {
+      c.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+    } else {
+      c.fillStyle = '#334155';
+      c.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+    c.restore();
+  }
+
+  function drawScenery(c) {
+    const sky = c.createLinearGradient(0, 0, 0, GROUND_Y + 40);
+    sky.addColorStop(0, '#070e23');
+    sky.addColorStop(0.45, '#11224a');
+    sky.addColorStop(0.85, '#1d3a68');
+    sky.addColorStop(1, '#2d517a');
+    c.fillStyle = sky;
+    c.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+    c.save();
+    c.globalAlpha = 0.2;
+    const aur = c.createLinearGradient(0, 60, LOGICAL_W, 290);
+    aur.addColorStop(0, 'rgba(16, 185, 129, 0)');
+    aur.addColorStop(0.3, 'rgba(52, 211, 153, 0.85)');
+    aur.addColorStop(0.65, 'rgba(139, 92, 246, 0.7)');
+    aur.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    c.fillStyle = aur;
+    c.beginPath();
+    c.moveTo(0, 210);
+    for (let x = 0; x <= LOGICAL_W; x += 80) {
+      c.lineTo(x, 165 + Math.sin(x * 0.004 + animTime * 0.55) * 48);
+    }
+    c.lineTo(LOGICAL_W, 330);
+    for (let x = LOGICAL_W; x >= 0; x -= 80) {
+      c.lineTo(x, 260 + Math.cos(x * 0.0035 + animTime * 0.45) * 35);
+    }
+    c.closePath();
+    c.fill();
+    c.restore();
+
+    c.save();
+    const moonX = 1360;
+    const moonY = 125;
+    const mg = c.createRadialGradient(moonX, moonY, 18, moonX, moonY, 130);
+    mg.addColorStop(0, 'rgba(254, 249, 195, 0.95)');
+    mg.addColorStop(0.38, 'rgba(253, 224, 71, 0.28)');
+    mg.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    c.fillStyle = mg;
+    c.beginPath();
+    c.arc(moonX, moonY, 130, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#fef9c3';
+    c.beginPath();
+    c.arc(moonX, moonY, 44, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    for (const s of stars) {
+      const a = 0.35 + 0.65 * Math.abs(Math.sin(animTime * s.s + s.p));
+      c.fillStyle = `rgba(255, 250, 220, ${a.toFixed(2)})`;
+      c.beginPath();
+      c.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    c.fillStyle = '#1e3a5f';
+    c.beginPath();
+    c.moveTo(0, LOGICAL_H);
+    c.lineTo(0, 620);
+    c.quadraticCurveTo(380, 520, 780, 610);
+    c.quadraticCurveTo(1220, 505, LOGICAL_W, 600);
+    c.lineTo(LOGICAL_W, LOGICAL_H);
+    c.closePath();
+    c.fill();
+
+    for (const cb of cabins) {
+      c.save();
+      c.translate(cb.x, 650);
+      c.scale(cb.scale, cb.scale);
+      c.fillStyle = '#5b3a29';
+      c.fillRect(-46, -42, 92, 58);
+      c.fillStyle = '#f1f5f9';
+      c.beginPath();
+      c.moveTo(-60, -38);
+      c.lineTo(0, -86);
+      c.lineTo(60, -38);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#fde047';
+      c.shadowColor = '#f59e0b';
+      c.shadowBlur = 14;
+      c.fillRect(-30, -24, 20, 20);
+      c.fillRect(10, -24, 20, 20);
+      c.shadowBlur = 0;
+      c.restore();
+    }
+
+    for (const pn of pines) {
+      c.save();
+      c.translate(pn.x, 680 + pn.layer * 20);
+      c.scale(pn.scale, pn.scale);
+      c.fillStyle = pn.layer === 0 ? '#14532d' : '#166534';
+      for (let t = 0; t < 3; t++) {
+        const y = -t * 36;
+        const w = 54 - t * 11;
+        c.beginPath();
+        c.moveTo(-w, y);
+        c.lineTo(0, y - 62);
+        c.lineTo(w, y);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#e2e8f0';
+        c.beginPath();
+        c.moveTo(-w * 0.45, y - 36);
+        c.lineTo(0, y - 62);
+        c.lineTo(w * 0.45, y - 36);
+        c.closePath();
+        c.fill();
+        c.fillStyle = pn.layer === 0 ? '#14532d' : '#166534';
+      }
+      c.restore();
+    }
+
+    const snowG = c.createLinearGradient(0, 710, 0, LOGICAL_H);
+    snowG.addColorStop(0, '#f8fafc');
+    snowG.addColorStop(0.55, '#dbeafe');
+    snowG.addColorStop(1, '#bfdbfe');
+    c.fillStyle = snowG;
+    c.beginPath();
+    c.moveTo(0, LOGICAL_H);
+    c.lineTo(0, 735);
+    c.quadraticCurveTo(420, 708, 820, 730);
+    c.quadraticCurveTo(1220, 750, LOGICAL_W, 718);
+    c.lineTo(LOGICAL_W, LOGICAL_H);
+    c.closePath();
+    c.fill();
+  }
+
+  function drawSleighAndCats(c) {
+    const sy = SLEIGH_Y + Math.sin(sleigh.bobT) * 7;
+
+    for (const tr of sleigh.trail) {
+      c.save();
+      c.globalAlpha = Math.max(0, tr.life) * 0.7;
+      c.fillStyle = '#fde047';
+      c.beginPath();
+      c.arc(tr.x, tr.y, 4 + tr.life * 6, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    c.save();
+    c.translate(sleigh.x, sy);
+
+    c.strokeStyle = '#fbbf24';
+    c.lineWidth = 8;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(-148, 42);
+    c.lineTo(148, 42);
+    c.quadraticCurveTo(175, 42, 168, 18);
+    c.stroke();
+    c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(-95, 22); c.lineTo(-95, 42);
+    c.moveTo(95, 22); c.lineTo(95, 42);
+    c.stroke();
+
+    const bodyGrad = c.createLinearGradient(0, -10, 0, 32);
+    bodyGrad.addColorStop(0, '#e11d48');
+    bodyGrad.addColorStop(1, '#881337');
+    c.fillStyle = bodyGrad;
+    c.strokeStyle = '#fbbf24';
+    c.lineWidth = 5;
+    c.beginPath();
+    c.roundRect(-132, -8, 264, 40, 18);
+    c.fill();
+    c.stroke();
+
+    c.fillStyle = '#fde68a';
+    c.beginPath();
+    c.roundRect(-118, 6, 236, 6, 4);
+    c.fill();
+
+    for (const cat of cats) {
+      const cx = cat.offsetX;
+      const cy = -24 - Math.sin(cat.hop * Math.PI) * 20;
+      drawCircleImage(c, images[cat.imgKey], cx, cy, 34, cat.color, 4.5);
+
+      c.fillStyle = 'rgba(11, 19, 43, 0.85)';
+      c.beginPath();
+      c.roundRect(cx - 34, 8, 68, 20, 10);
+      c.fill();
+      c.fillStyle = '#fff';
+      c.font = '800 12px Nunito, sans-serif';
+      c.textAlign = 'center';
+      c.fillText(cat.name, cx, 22);
+
+      if (cat.bubbleT > 0 && cat.bubble) {
+        c.save();
+        c.globalAlpha = Math.min(1, cat.bubbleT * 2.5);
+        c.fillStyle = '#fffdf5';
+        c.strokeStyle = cat.color;
+        c.lineWidth = 3;
+        c.beginPath();
+        c.roundRect(cx - 46, cy - 72, 92, 28, 12);
+        c.fill();
+        c.stroke();
+        c.fillStyle = '#0f172a';
+        c.font = '800 14px Fredoka, sans-serif';
+        c.fillText(cat.bubble, cx, cy - 53);
+        c.restore();
+      }
+    }
+
+    c.restore();
+  }
+
+  function drawItem(c, it) {
+    c.save();
+    c.translate(it.x, it.y);
+    c.rotate(it.rot);
+
+    if (it.type === 'gift') {
+      c.fillStyle = it.color;
+      c.strokeStyle = '#fff';
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.roundRect(-22, -22, 44, 44, 7);
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#fde047';
+      c.fillRect(-5, -22, 10, 44);
+      c.fillRect(-22, -5, 44, 10);
+      c.beginPath();
+      c.arc(-8, -24, 7, 0, Math.PI * 2);
+      c.arc(8, -24, 7, 0, Math.PI * 2);
+      c.fill();
+    } else if (it.type === 'golden') {
+      c.shadowColor = '#fbbf24';
+      c.shadowBlur = 22;
+      const g = c.createLinearGradient(-26, -26, 26, 26);
+      g.addColorStop(0, '#fef08a');
+      g.addColorStop(0.5, '#f59e0b');
+      g.addColorStop(1, '#fde047');
+      c.fillStyle = g;
+      c.strokeStyle = '#fffbeb';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.roundRect(-25, -25, 50, 50, 8);
+      c.fill();
+      c.stroke();
+      c.shadowBlur = 0;
+      c.fillStyle = '#e11d48';
+      c.fillRect(-6, -25, 12, 50);
+      c.fillRect(-25, -6, 50, 12);
+      c.font = '20px sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('✨', 0, -32);
+    } else if (it.type === 'pierog') {
+      c.fillStyle = '#fde68a';
+      c.strokeStyle = '#b45309';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.arc(0, 4, 24, Math.PI, 0, false);
+      c.quadraticCurveTo(0, 20, -24, 4);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.font = '18px sans-serif';
+      c.textAlign = 'center';
+      c.fillStyle = '#92400e';
+      c.fillText('~~~', 0, -8);
+    } else if (it.type === 'turbo') {
+      c.shadowColor = '#38bdf8';
+      c.shadowBlur = 20;
+      c.fillStyle = '#38bdf8';
+      c.beginPath();
+      for (let s = 0; s < 5; s++) {
+        const a1 = (s * Math.PI * 2) / 5 - Math.PI / 2;
+        const a2 = a1 + Math.PI / 5;
+        const x1 = Math.cos(a1) * 26;
+        const y1 = Math.sin(a1) * 26;
+        const x2 = Math.cos(a2) * 12;
+        const y2 = Math.sin(a2) * 12;
+        if (s === 0) c.moveTo(x1, y1);
+        else c.lineTo(x1, y1);
+        c.lineTo(x2, y2);
+      }
+      c.closePath();
+      c.fill();
+      c.strokeStyle = '#fff';
+      c.lineWidth = 2.5;
+      c.stroke();
+    } else if (it.type === 'yarn') {
+      c.fillStyle = '#ec4899';
+      c.strokeStyle = '#fbcfe8';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.arc(0, 0, 22, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      c.strokeStyle = '#9d174d';
+      c.lineWidth = 2.2;
+      c.beginPath();
+      c.arc(0, 0, 14, 0.2, 2.5);
+      c.stroke();
+      c.beginPath();
+      c.arc(-4, 2, 16, 3.2, 5.4);
+      c.stroke();
+    } else if (it.type === 'coal') {
+      c.fillStyle = '#1e293b';
+      c.strokeStyle = '#ef4444';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(-20, -6);
+      c.lineTo(-8, -22);
+      c.lineTo(14, -18);
+      c.lineTo(22, 2);
+      c.lineTo(10, 20);
+      c.lineTo(-14, 18);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#94a3b8';
+      c.beginPath();
+      c.arc(-5, -6, 4, 0, Math.PI * 2);
+      c.fill();
+      c.font = 'bold 14px Fredoka, sans-serif';
+      c.fillStyle = '#fecaca';
+      c.textAlign = 'center';
+      c.fillText('!', 2, 10);
+    }
+
+    c.restore();
+  }
+
+  function drawPlayer(c, p, isLeader) {
+    const bob = Math.abs(Math.sin(p.scarfPhase)) * (Math.abs(p.vx) > 30 ? 7 : 2);
+    const stretch = 1 + p.bounceT * 0.14;
+    const py = GROUND_Y - bob;
+
+    c.save();
+    c.translate(p.x, py);
+
+    c.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    c.beginPath();
+    c.ellipse(0, 74 + bob, 46, 12, 0, 0, Math.PI * 2);
+    c.fill();
+
+    if (p.turboTime > 0) {
+      c.save();
+      c.strokeStyle = '#38bdf8';
+      c.lineWidth = 6;
+      c.globalAlpha = 0.55 + Math.sin(animTime * 16) * 0.3;
+      c.beginPath();
+      c.arc(0, 4, 62, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
+
+    c.scale(stretch, 1 / Math.sqrt(stretch));
+
+    const legSwing = Math.sin(p.scarfPhase) * (Math.abs(p.vx) > 30 ? 12 : 0);
+    c.strokeStyle = '#1e293b';
+    c.lineWidth = 11;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(-14, 48); c.lineTo(-14 + legSwing, 70);
+    c.moveTo(14, 48); c.lineTo(14 - legSwing, 70);
+    c.stroke();
+
+    c.fillStyle = p.color;
+    c.beginPath();
+    c.roundRect(-28, 22, 56, 36, 16);
+    c.fill();
+
+    c.strokeStyle = '#fef08a';
+    c.lineWidth = 9;
+    c.beginPath();
+    c.moveTo(0, 26);
+    c.quadraticCurveTo(-p.facing * 26, 32 + Math.sin(p.scarfPhase) * 6, -p.facing * 38, 42);
+    c.stroke();
+
+    const basketW = p.turboTime > 0 ? 108 : 84;
+    c.fillStyle = '#b45309';
+    c.strokeStyle = '#fde68a';
+    c.lineWidth = 3;
+    c.beginPath();
+    c.roundRect(-basketW / 2, -68, basketW, 20, 8);
+    c.fill();
+    c.stroke();
+
+    drawCircleImage(c, images[p.imgKey], 0, -6, 44, p.color, 5);
+
+    if (p.dashCooldown > 0) {
+      const pct = 1 - p.dashCooldown / DASH_COOLDOWN;
+      c.strokeStyle = '#38bdf8';
+      c.lineWidth = 4;
+      c.beginPath();
+      c.arc(0, -6, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+      c.stroke();
+    }
+
+    if (isLeader) {
+      c.font = '32px sans-serif';
+      c.textAlign = 'center';
+      c.fillText('👑', 0, -82);
+    }
+
+    if (p.stunTime > 0) {
+      for (let s = 0; s < 3; s++) {
+        const ang = animTime * 8 + (s * Math.PI * 2) / 3;
+        c.font = '22px sans-serif';
+        c.textAlign = 'center';
+        c.fillText('⭐', Math.cos(ang) * 44, -46 + Math.sin(ang) * 14);
+      }
+    }
+
+    c.fillStyle = 'rgba(11, 19, 43, 0.85)';
+    c.beginPath();
+    c.roundRect(-48, 78, 96, 24, 12);
+    c.fill();
+    c.fillStyle = '#fff';
+    c.font = '800 14px Fredoka, sans-serif';
+    c.textAlign = 'center';
+    c.fillText(p.name, 0, 95);
+
+    c.restore();
+  }
+
+  function renderGame() {
+    ctx.save();
+    if (screenShake > 0.2) {
+      ctx.translate(
+        (Math.random() - 0.5) * screenShake * 1.4,
+        (Math.random() - 0.5) * screenShake * 1.4
+      );
+    }
+
+    drawScenery(ctx);
+    drawSleighAndCats(ctx);
+
+    for (const it of items) drawItem(ctx, it);
+
+    const sorted = [...gamePlayers].sort((a, b) => b.score - a.score);
+    const leaderId = sorted[0] && sorted[0].score > 0 ? sorted[0].id : null;
+    for (const p of gamePlayers) drawPlayer(ctx, p, p.id === leaderId);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+    for (const f of snowflakes) {
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const pt of particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (const pp of popups) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pp.life / pp.maxLife);
+      ctx.font = '700 30px Fredoka, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(11, 19, 43, 0.9)';
+      ctx.strokeText(pp.text, pp.x, pp.y);
+      ctx.fillStyle = pp.color;
+      ctx.fillText(pp.text, pp.x, pp.y);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function renderBgSnow(dt) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    bgSnowCtx.clearRect(0, 0, w, h);
+    bgSnowCtx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+    for (const f of bgFlakes) {
+      f.sway += dt * 1.1;
+      f.y += f.vy * dt;
+      f.x += Math.sin(f.sway) * 18 * dt;
+      if (f.y > h + 8) { f.y = -8; f.x = Math.random() * w; }
+      bgSnowCtx.beginPath();
+      bgSnowCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      bgSnowCtx.fill();
+    }
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+    lastFrame = now;
+
+    if (phase === 'lobby' || phase === 'results') {
+      renderBgSnow(dt);
+    } else {
+      updateGame(dt);
+      renderGame();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  const savedRoom = sessionStorage.getItem('kocie_tv_room');
+  const validSaved = savedRoom && /^[A-Z]{4}$/.test(savedRoom) ? savedRoom : null;
+  renderLobby();
+  initHostPeer(validSaved);
+  requestAnimationFrame(loop);
+})();

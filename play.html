@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Kocie Sanie — Kontroler</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./controller.css" />
+</head>
+<body>
+  <!-- JOIN BY CODE -->
+  <section id="joinScreen" class="c-screen active">
+    <div class="join-card">
+      <div class="logo-emoji">🛷🐾</div>
+      <h1>Kocie Sanie</h1>
+      <p>Wpisz 4-literowy kod z ekranu TV:</p>
+      <input id="roomInput" type="text" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="KOTY" />
+      <button id="joinBtn" class="c-btn primary">Dołącz do gry</button>
+      <div id="joinStatus" class="c-status"></div>
+      <div id="joinError" class="c-error"></div>
+    </div>
+  </section>
+
+  <!-- AVATAR PICKER -->
+  <section id="pickScreen" class="c-screen">
+    <header class="c-header">
+      <div>
+        <span class="c-room-chip">Pokój: <strong id="pickRoomCode">----</strong></span>
+        <h2>Kim grasz?</h2>
+      </div>
+    </header>
+    <div id="pickGrid" class="pick-grid"></div>
+    <div id="pickMsg" class="c-toast"></div>
+  </section>
+
+  <!-- LOBBY READY -->
+  <section id="readyScreen" class="c-screen">
+    <div class="ready-card">
+      <div id="readyRing" class="ready-avatar-ring">
+        <img id="readyAvatarImg" alt="" />
+      </div>
+      <h2 id="readyName">Gracz</h2>
+      <div id="readyRoleBadge" class="role-badge">Gotowy do gry!</div>
+
+      <div id="hostLobbyPanel" class="host-panel hidden">
+        <div class="host-label">👑 Jesteś pilotem gry!</div>
+        <div class="c-dur-row">
+          <button class="c-dur-btn" data-dur="60">60s</button>
+          <button class="c-dur-btn active" data-dur="90">90s</button>
+          <button class="c-dur-btn" data-dur="120">120s</button>
+        </div>
+        <button id="hostStartBtn" class="c-btn primary big-start">🎄 Rozpocznij grę!</button>
+      </div>
+
+      <div id="waitText" class="wait-text">Patrz na ekran TV — za chwilę start!</div>
+      <button id="changeAvatarBtn" class="c-btn ghost">Zmień postać</button>
+    </div>
+  </section>
+
+  <!-- GAMEPAD -->
+  <section id="padScreen" class="c-screen">
+    <div class="pad-topbar">
+      <div class="pad-player">
+        <img id="padAvatarImg" alt="" />
+        <div>
+          <strong id="padName">Gracz</strong>
+          <span id="padScore" class="pad-score">0 pkt</span>
+        </div>
+      </div>
+      <div id="padCombo" class="pad-combo hidden">x3</div>
+      <div id="padTimer" class="pad-timer">01:30</div>
+    </div>
+
+    <div id="padFeedback" class="pad-feedback"></div>
+
+    <div class="pad-controls">
+      <div id="dpad" class="dpad" role="group" aria-label="Ruch lewo i prawo">
+        <div id="btnLeft" class="dpad-half left">
+          <span class="arrow">◀</span>
+          <span class="lbl">LEWO</span>
+        </div>
+        <div id="btnRight" class="dpad-half right">
+          <span class="arrow">▶</span>
+          <span class="lbl">PRAWO</span>
+        </div>
+      </div>
+
+      <button id="btnDash" class="dash-btn" type="button">
+        <span class="dash-fill"></span>
+        <span class="dash-content">
+          <span class="dash-icon">⚡</span>
+          <span class="dash-lbl">ZRYW</span>
+        </span>
+      </button>
+    </div>
+  </section>
+
+  <!-- RESULTS -->
+  <section id="resultsScreen" class="c-screen">
+    <div class="ready-card">
+      <div id="resMedal" class="res-medal">🏅</div>
+      <h2 id="resRank">Koniec gry!</h2>
+      <div id="resScore" class="res-score">0 pkt</div>
+      <div id="resAwards" class="res-awards"></div>
+
+      <div id="hostResultsPanel" class="host-panel hidden">
+        <button id="hostRestartBtn" class="c-btn primary">🔄 Zagraj jeszcze raz</button>
+        <button id="hostLobbyBtn" class="c-btn ghost">🏠 Wróć do lobby</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="./vendor/peerjs.min.js"></script>
+  <script src="./controller.js"></script>
+</body>
+</html>

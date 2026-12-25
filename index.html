@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kocie Sanie — Świąteczna Gra Rodzinna</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./tv.css" />
+</head>
+<body>
+  <div class="string-lights" aria-hidden="true">
+    <span class="bulb b1"></span><span class="bulb b2"></span><span class="bulb b3"></span><span class="bulb b4"></span>
+    <span class="bulb b5"></span><span class="bulb b6"></span><span class="bulb b7"></span><span class="bulb b8"></span>
+    <span class="bulb b9"></span><span class="bulb b10"></span><span class="bulb b11"></span><span class="bulb b12"></span>
+    <span class="bulb b13"></span><span class="bulb b14"></span><span class="bulb b15"></span><span class="bulb b16"></span>
+  </div>
+
+  <canvas id="bgSnow" class="bg-snow" aria-hidden="true"></canvas>
+
+  <!-- LOBBY -->
+  <main id="lobbyScreen" class="screen active">
+    <header class="lobby-header">
+      <div class="title-wrap">
+        <div class="eyebrow">✨ Świąteczny Turniej Rodzinny ✨</div>
+        <h1>Kocie Sanie</h1>
+        <p class="subtitle">Astrid, Brownie i Misia zrzucają świąteczne prezenty!</p>
+      </div>
+      <div class="header-actions">
+        <button id="muteBtnLobby" class="icon-btn" title="Dźwięk" aria-label="Przełącz dźwięk">🔊</button>
+        <button id="fullscreenBtn" class="icon-btn" title="Pełny ekran" aria-label="Pełny ekran">⛶</button>
+      </div>
+    </header>
+
+    <section class="lobby-grid">
+      <div class="players-column">
+        <div class="section-label-row">
+          <h2>Wybierzcie swoje postacie</h2>
+          <span class="hint-chip">Kliknij wolną kartę, by zagrać z klawiatury (← → Spacja)</span>
+        </div>
+        <div id="lobbyRoster" class="roster-grid"></div>
+
+        <div class="cats-strip">
+          <div class="cats-strip-title">🐾 Załoga Sań</div>
+          <div class="cats-row">
+            <div class="cat-card">
+              <img src="./assets/avatars/cat_astrid.png" alt="Astrid" />
+              <div>
+                <strong>Astrid</strong>
+                <span>🎁 Prezent +10 • 🥟 Pieróg +15</span>
+              </div>
+            </div>
+            <div class="cat-card cat-misia">
+              <img src="./assets/avatars/cat_misia.png" alt="Misia" />
+              <div>
+                <strong>Misia</strong>
+                <span>✨ Złoty +30 • ⭐ Turbo</span>
+              </div>
+            </div>
+            <div class="cat-card cat-brownie">
+              <img src="./assets/avatars/cat_brownie.png" alt="Brownie" />
+              <div>
+                <strong>Brownie</strong>
+                <span>🪨 Węgielek -15 • 🧶 Kłębek +25</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="qr-panel">
+        <div class="qr-badge">DOŁĄCZ TELEFONEM</div>
+        <div class="qr-box">
+          <img id="qrImage" alt="Kod QR do dołączenia do gry" />
+          <div id="qrLoading" class="qr-loading">Łączenie…</div>
+        </div>
+        <div id="connStatus" class="conn-pill warn">🟡 Uruchamianie pokoju…</div>
+        <div class="room-code-wrap">
+          <span class="room-label">KOD POKOJU</span>
+          <strong id="roomCodeText" class="room-code">----</strong>
+        </div>
+        <div id="joinUrlText" class="join-url">Przygotowywanie linku…</div>
+
+        <div class="duration-picker">
+          <span class="dur-label">Czas rundy:</span>
+          <div class="dur-buttons" role="group" aria-label="Czas rundy">
+            <button class="dur-btn" data-dur="60">60s</button>
+            <button class="dur-btn active" data-dur="90">90s</button>
+            <button class="dur-btn" data-dur="120">120s</button>
+          </div>
+        </div>
+
+        <button id="startBtn" class="btn-primary start-btn">
+          <span>🎄 Rozpocznij grę!</span>
+        </button>
+        <div id="lobbyStatus" class="lobby-status">Zeskanuj kod QR lub dodaj gracza na klawiaturze</div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- GAME -->
+  <main id="gameScreen" class="screen">
+    <div class="game-hud">
+      <div id="hudScores" class="hud-scores"></div>
+      <div class="hud-center">
+        <div id="hudTimer" class="hud-timer">01:30</div>
+      </div>
+      <div class="hud-controls">
+        <button id="muteBtnGame" class="icon-btn small" title="Dźwięk" aria-label="Przełącz dźwięk">🔊</button>
+        <button id="backToLobbyBtn" class="pill-btn" title="Wróć do lobby">Lobby</button>
+      </div>
+    </div>
+
+    <div id="frenzyBanner" class="frenzy-banner hidden">🐾 KOCI SZAŁ! 🐾</div>
+    <div id="countdownOverlay" class="countdown-overlay hidden">
+      <div id="countdownNumber" class="countdown-number">3</div>
+      <div id="countdownSub" class="countdown-sub">Przygotujcie koszyki!</div>
+    </div>
+
+    <div class="canvas-stage">
+      <canvas id="gameCanvas" width="1600" height="900"></canvas>
+    </div>
+  </main>
+
+  <!-- RESULTS -->
+  <main id="resultsScreen" class="screen">
+    <div class="results-wrap">
+      <div class="eyebrow">🎅 Koniec rundy 🎅</div>
+      <h1 class="results-title">Świąteczne Podium!</h1>
+      <div id="podiumGrid" class="podium-grid"></div>
+      <div id="otherRanks" class="other-ranks"></div>
+      <div class="results-actions">
+        <button id="playAgainBtn" class="btn-primary">🔄 Zagraj jeszcze raz</button>
+        <button id="resultsLobbyBtn" class="btn-secondary">🏠 Wróć do lobby</button>
+      </div>
+      <div class="results-note">Pierwszy gracz może też uruchomić następną rundę ze swojego telefonu.</div>
+    </div>
+  </main>
+
+  <script src="./vendor/qrcode.min.js"></script>
+  <script src="./vendor/peerjs.min.js"></script>
+  <script src="./tv.js"></script>
+</body>
+</html>
